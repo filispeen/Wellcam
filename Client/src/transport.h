@@ -21,7 +21,5 @@ namespace wellcam
     };
 
     std::unique_ptr<Transport> MakeTcpTransport(const std::string& host, const std::string& port);
-    std::unique_ptr<Transport> MakeAdbTransport(const std::string& adbPath, const std::string& serial, const std::string& port,
-                                                const std::string& mode);
     std::unique_ptr<Transport> MakeAoaTransport(int vendorFilter, int productFilter);
 }
