@@ -34,8 +34,12 @@ namespace
     struct Options
     {
         bool aoa = false;
+        bool tcp = false;
         std::string host = "127.0.0.1";
         std::string port = "11203";
+        std::string serial;
+        std::string adbPath;
+        std::string adbMode = "auto";
         int vendor = -1;
         int product = -1;
         int offset = 180;
@@ -50,7 +54,13 @@ namespace
     {
         std::printf(
             "Usage: wellcam_connect [options]\n"
-            "  --tcp host:port     TCP transport (default 127.0.0.1:11203)\n"
+            "  (default)           ADB transport: talks ADB over USB itself, falls back to adb.exe forward\n"
+            "  --adb               same as default\n"
+            "  --adb-mode MODE     auto (default), usb (built-in ADB over USB only), exe (adb.exe only)\n"
+            "  --serial SERIAL     ADB device serial when several devices are connected\n"
+            "  --adb-path PATH     path to adb.exe for the exe fallback (default: next to the exe, ANDROID_HOME, PATH)\n"
+            "  --port PORT         phone server port for ADB (default 11203)\n"
+            "  --tcp host:port     TCP transport, for Wi-Fi\n"
             "  --aoa               USB accessory transport\n"
             "  --vid HEX           phone vendor id filter for --aoa\n"
             "  --pid HEX           phone product id filter for --aoa\n"
@@ -73,6 +83,28 @@ namespace
             if (arg == "--aoa")
             {
                 options.aoa = true;
+                options.tcp = false;
+            }
+            else if (arg == "--adb")
+            {
+                options.aoa = false;
+                options.tcp = false;
+            }
+            else if (arg == "--adb-mode" && hasValue)
+            {
+                options.adbMode = argv[++i];
+            }
+            else if (arg == "--serial" && hasValue)
+            {
+                options.serial = argv[++i];
+            }
+            else if (arg == "--adb-path" && hasValue)
+            {
+                options.adbPath = argv[++i];
+            }
+            else if (arg == "--port" && hasValue)
+            {
+                options.port = argv[++i];
             }
             else if (arg == "--no-vcam")
             {
@@ -91,6 +123,7 @@ namespace
                     options.host = value.substr(0, colon);
                     options.port = value.substr(colon + 1);
                 }
+                options.tcp = true;
                 options.aoa = false;
             }
             else if (arg == "--vid" && hasValue)
@@ -178,9 +211,10 @@ int main(int argc, char** argv)
         std::printf("Virtual camera \"Wellcam Connect\" started.\n");
     }
 
-    std::unique_ptr<wellcam::Transport> transport = options.aoa
-        ? wellcam::MakeAoaTransport(options.vendor, options.product)
-        : wellcam::MakeTcpTransport(options.host, options.port);
+    std::unique_ptr<wellcam::Transport> transport;
+    if (options.aoa) transport = wellcam::MakeAoaTransport(options.vendor, options.product);
+    else if (options.tcp) transport = wellcam::MakeTcpTransport(options.host, options.port);
+    else transport = wellcam::MakeAdbTransport(options.adbPath, options.serial, options.port, options.adbMode);
 
     wellcam::Decoder decoder;
     wellcam::Controller controller;

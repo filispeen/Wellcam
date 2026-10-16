@@ -110,12 +110,13 @@ cmake --build --preset release
 Run from an elevated terminal:
 
 ```bat
-build\Release\wellcam_connect.exe --tcp 127.0.0.1:11203
+build\Release\wellcam_connect.exe
 build\Release\wellcam_connect.exe --tcp 192.168.1.50:11203
 build\Release\wellcam_connect.exe --aoa
 ```
 
-- ADB mode: run `adb forward tcp:11203 tcp:11203` first.
+- ADB mode is the default and does not need adb.exe. The client speaks the ADB protocol over USB itself (libusb plus OpenSSL): it finds the phone, authorizes with `%USERPROFILE%\.android\adbkey` (the same key adb uses, created if missing; the phone asks to accept it once) and opens `tcp:11203` on the phone directly. This needs the phone's ADB interface bound to WinUSB and no running adb server holding it. If that is not possible, the client falls back to adb.exe (`adb devices` plus `adb forward tcp:11203 tcp:11203` on every attempt). It looks for `adb.exe` next to the exe or in `platform-tools` beside it, then `ANDROID_SDK_ROOT` or `ANDROID_HOME`, `%LOCALAPPDATA%\Android\Sdk\platform-tools`, then `PATH`, or `--adb-path`. `--adb-mode usb` or `--adb-mode exe` forces one of them. With several devices pass `--serial SERIAL`. `--port PORT` changes the phone port.
+- `--tcp host:port` is for Wi-Fi.
 - AOA mode: needs WinUSB (Zadig) as described in `Server\docs\AOA_PROTOCOL.md`. `--vid` and `--pid` (hex) limit which device is probed.
 - `--size WxH` sets the camera output size (default 1920x1080). The stream is rotated, scaled and letterboxed into it.
 - `--decoder auto|cpu|gpu` selects decoding. `auto` (default) uses D3D11VA (AMD, NVIDIA and Intel) and falls back to the CPU when the GPU cannot decode the stream. `--gpu INDEX` picks the adapter.
