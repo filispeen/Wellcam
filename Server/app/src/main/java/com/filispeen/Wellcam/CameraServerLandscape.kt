@@ -107,10 +107,9 @@ private enum class UiStatus(val label: String, val dot: Color) {
 private const val TabGeneral = 0
 private const val TabCamera = 1
 
-private const val AdbConnection = "USB (ADB)"
 private const val WifiConnection = "Wi-Fi"
 private const val AoaConnection = "USB (AOA)"
-private val ConnectionOptions = listOf(AdbConnection, AoaConnection, WifiConnection)
+private val ConnectionOptions = listOf(AoaConnection, WifiConnection)
 
 private class UnitShape(
     val x: Float,
@@ -922,7 +921,7 @@ fun CameraServerLandscape(viewModel: ServerViewModel, modifier: Modifier = Modif
     var localAddress by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(connection) {
         viewModel.selectAoa(connection == AoaConnection)
-        if (connection == AdbConnection || connection == AoaConnection) {
+        if (connection == AoaConnection) {
             localAddress = null
         } else {
             while (true) {
@@ -933,7 +932,6 @@ fun CameraServerLandscape(viewModel: ServerViewModel, modifier: Modifier = Modif
     }
     val address = when {
         serverState == ServerState.Error -> serverInfo ?: "Error"
-        connection == AdbConnection -> "localhost:$ServerPort (adb forward)"
         connection == AoaConnection -> "USB cable (accessory mode)"
         else -> localAddress?.let { "$it:$ServerPort" } ?: "No Wi-Fi address"
     }

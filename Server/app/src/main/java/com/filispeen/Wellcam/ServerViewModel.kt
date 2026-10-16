@@ -191,7 +191,9 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         if (backend == null) 0 else CameraBackends.sensorOrientation(getApplication(), activeCamera?.id)
     }
 
-    var connection by mutableStateOf(prefs.getString("connection", "USB (ADB)").orEmpty().ifEmpty { "USB (ADB)" })
+    var connection by mutableStateOf(
+        prefs.getString("connection", null)?.takeIf { it == "Wi-Fi" || it == "USB (AOA)" } ?: "USB (AOA)"
+    )
         private set
 
     fun selectConnection(value: String) {
