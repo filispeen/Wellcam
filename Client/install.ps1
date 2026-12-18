@@ -26,6 +26,8 @@ try {
     if ($LASTEXITCODE -eq 0) {
         Write-Host "Patch already applied"
     } else {
+        git checkout -- .
+        if ($LASTEXITCODE -ne 0) { throw "git checkout failed" }
         git apply --check $patch
         if ($LASTEXITCODE -ne 0) { throw "Patch does not apply to this upstream version" }
         git apply $patch

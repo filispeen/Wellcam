@@ -13,6 +13,7 @@ add_executable(wellcam_connect
     src/main.cpp
     src/control.cpp
     src/protocol.cpp
+    src/mdns_discover.cpp
     src/tcp_transport.cpp
     src/aoa_transport.cpp
     src/decoder.cpp
@@ -53,9 +54,13 @@ if(BUILD_TESTING)
     add_executable(wellcam_tests
         tests/protocol_control_test.cpp
         src/protocol.cpp
-        src/control.cpp)
+        src/control.cpp
+        src/mdns_discover.cpp)
     target_include_directories(wellcam_tests PRIVATE src)
     target_link_libraries(wellcam_tests PRIVATE nlohmann_json::nlohmann_json)
+    if(WIN32)
+        target_link_libraries(wellcam_tests PRIVATE ws2_32)
+    endif()
     if(MSVC)
         target_compile_options(wellcam_tests PRIVATE /W3 /utf-8)
     endif()

@@ -53,7 +53,8 @@ namespace
             "Usage: wellcam_connect [options]\n"
             "  (default)           USB accessory (AOA) transport over the cable\n"
             "  --aoa               same as default\n"
-            "  --tcp host:port     TCP transport, for Wi-Fi\n"
+            "  --wifi              TCP transport with automatic mDNS discovery (_wellcam._tcp)\n"
+            "  --tcp host:port     TCP transport, for Wi-Fi (or --tcp auto for mDNS discovery)\n"
             "  --vid HEX           phone vendor id filter for --aoa\n"
             "  --pid HEX           phone product id filter for --aoa\n"
             "  --offset DEGREES    rotation added to the header rotation (default 180)\n"
@@ -62,7 +63,7 @@ namespace
             "  --decoder MODE      auto (default), cpu or gpu (D3D11VA, any vendor)\n"
             "  --gpu INDEX         adapter index for GPU decoding (default 0)\n"
             "  --no-vcam           do not create the virtual camera, only fill the frame bridge\n"
-            "Type commands and press Enter: help, state, show, camera, resolution, fps, codec, cbr, bitrate, shutter, iso, r (rotate output by 90 degrees), q (quit)\n"
+            "Type commands and press Enter: help, state, show, camera, resolution, fps, codec, cbr, bitrate, shutter, iso, zoom, torch, r (rotate output by 90 degrees), q (quit)\n"
             "Run from an elevated terminal.\n");
     }
 
@@ -76,6 +77,12 @@ namespace
             if (arg == "--aoa")
             {
                 options.aoa = true;
+            }
+            else if (arg == "--wifi")
+            {
+                options.host = "auto";
+                options.port = "11203";
+                options.aoa = false;
             }
             else if (arg == "--no-vcam")
             {

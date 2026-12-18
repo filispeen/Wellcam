@@ -47,6 +47,13 @@ namespace wellcam
             return end != text.c_str() && *end == '\0';
         }
 
+        bool ParseDouble(const std::string& text, double& value)
+        {
+            char* end = nullptr;
+            value = std::strtod(text.c_str(), &end);
+            return end != text.c_str() && *end == '\0' && std::isfinite(value);
+        }
+
         bool ParseShutter(const std::string& text, long long& ns)
         {
             const size_t slash = text.find('/');
@@ -85,6 +92,12 @@ namespace wellcam
             return 0;
         }
 
+        double Dbl(const nlohmann::json& object, const char* key, double fallback = 0.0)
+        {
+            if (object.contains(key) && object[key].is_number()) return object[key].get<double>();
+            return fallback;
+        }
+
         bool Flag(const nlohmann::json& object, const char* key)
         {
             return object.contains(key) && object[key].is_boolean() && object[key].get<bool>();
@@ -117,6 +130,8 @@ namespace wellcam
                "  bitrate MBPS MAX MIN          manual bitrate in Mbps\n"
                "  shutter auto|1/120|NS         shutter speed (NS in nanoseconds)\n"
                "  iso auto|N                    sensitivity\n"
+               "  zoom FACTOR                   digital zoom (1.0 .. max)\n"
+               "  torch on|off                  flashlight (if supported by active camera)\n"
                "  r                             rotate output by 90 degrees\n"
                "  q                             quit";
     }
@@ -210,8 +225,24 @@ namespace wellcam
             const auto& iso = state_["iso"];
             out << "iso: " << (Flag(iso, "manual") ? "manual " : "auto ") << Num(iso, "value");
             if (iso.contains("min") && iso.contains("max")) out << " (" << Num(iso, "min") << " to " << Num(iso, "max") << ")";
+            out << "\n";
         }
-        return out.str();
+        if (state_.contains("zoom") && state_["zoom"].is_object())
+        {
+            const auto& zoom = state_["zoom"];
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "zoom: %.2fx (1.0x to %.1fx)\n",
+                          Dbl(zoom, "value", 1.0), Dbl(zoom, "max", 1.0));
+            out << buf;
+        }
+        if (state_.contains("torch") && state_["torch"].is_object())
+        {
+            const auto& torch = state_["torch"];
+            out << "torch: " << (Flag(torch, "available") ? (Flag(torch, "on") ? "on" : "off") : "unavailable") << "\n";
+        }
+        std::string text = out.str();
+        while (!text.empty() && text.back() == '\n') text.pop_back();
+        return text;
     }
 
     void Controller::Handle(const std::string& line, std::vector<uint8_t>& out, std::string& message)
@@ -285,6 +316,40 @@ namespace wellcam
             if (Lower(tokens[1]) == "auto") out = Set({{"isoManual", false}});
             else if (!ParseInt(tokens[1], value) || value <= 0) message = "Usage: iso auto|N";
             else out = Set({{"isoManual", true}, {"iso", value}});
+        }
+        else if (command == "zoom" && tokens.size() == 2)
+        {
+            double value = 0.0;
+            if (!ParseDouble(tokens[1], value) || value < 1.0)
+            {
+                message = "Usage: zoom FACTOR (1.0 or higher)";
+            }
+            else if (hasState_ && state_.contains("zoom") && state_["zoom"].is_object() &&
+                     state_["zoom"].contains("max") && state_["zoom"]["max"].is_number() &&
+                     Dbl(state_["zoom"], "max", 1.0) >= 1.0 &&
+                     value > Dbl(state_["zoom"], "max", 1.0) + 1e-6)
+            {
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "Zoom out of range (1.0 to %.1f)", Dbl(state_["zoom"], "max", 1.0));
+                message = buf;
+            }
+            else
+            {
+                out = Set({{"zoom", value}});
+            }
+        }
+        else if (command == "torch" && tokens.size() == 2 && (Lower(tokens[1]) == "on" || Lower(tokens[1]) == "off"))
+        {
+            const bool on = Lower(tokens[1]) == "on";
+            if (on && hasState_ && state_.contains("torch") && state_["torch"].is_object() &&
+                !Flag(state_["torch"], "available"))
+            {
+                message = "Torch is not available on the active camera.";
+            }
+            else
+            {
+                out = Set({{"torch", on}});
+            }
         }
         else
         {

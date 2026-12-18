@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "control.h"
+#include "mdns_discover.h"
 #include "protocol.h"
 
 namespace
@@ -41,6 +42,13 @@ namespace
     {
         AppendBe32(out, static_cast<uint32_t>((v >> 32) & 0xFFFFFFFFu));
         AppendBe32(out, static_cast<uint32_t>(v & 0xFFFFFFFFu));
+    }
+
+    void AppendDnsLabel(std::vector<uint8_t>& out, const char* label)
+    {
+        const size_t len = std::strlen(label);
+        out.push_back(static_cast<uint8_t>(len));
+        out.insert(out.end(), label, label + len);
     }
 
     std::vector<uint8_t> MakeHeader(uint8_t codec, uint16_t w, uint16_t h, uint16_t fps, uint16_t rot)
@@ -162,7 +170,9 @@ namespace
             "max": "18.7",
             "min": "6.2",
             "shutter": {"manual": false, "ns": 16666667, "minNs": 100000, "maxNs": 500000000},
-            "iso": {"manual": false, "value": 400, "min": 50, "max": 3200}
+            "iso": {"manual": false, "value": 400, "min": 50, "max": 3200},
+            "zoom": {"value": 1.5, "max": 8.0},
+            "torch": {"available": true, "on": false}
         })JSON";
 
         CHECK(controller.OnState(reinterpret_cast<const uint8_t*>(stateJson.data()), stateJson.size()));
@@ -174,6 +184,8 @@ namespace
         CHECK(out.empty());
         CHECK(msg.find("16:9: 1920x1080, 1280x720") != std::string::npos);
         CHECK(msg.find("4:3: 1600x1200") != std::string::npos);
+        CHECK(msg.find("zoom: 1.50x (1.0x to 8.0x)") != std::string::npos);
+        CHECK(msg.find("torch: off") != std::string::npos);
 
         // Valid resolution
         out.clear();
@@ -223,13 +235,141 @@ namespace
         CHECK(out.empty());
         CHECK(msg.find("Usage: iso") != std::string::npos);
 
-        // Camera name with spaces
+        // Zoom valid, below 1.0, and above max
+        out.clear();
+        msg.clear();
+        controller.Handle("zoom 2.5", out, msg);
+        CHECK(msg.empty());
+        const std::string zoomPayload(out.begin() + 7, out.end());
+        CHECK(zoomPayload.find("\"zoom\":2.5") != std::string::npos);
+
+        out.clear();
+        msg.clear();
+        controller.Handle("zoom 0.5", out, msg);
+        CHECK(out.empty());
+        CHECK(msg.find("Usage: zoom") != std::string::npos);
+
+        out.clear();
+        msg.clear();
+        controller.Handle("zoom 10.0", out, msg);
+        CHECK(out.empty());
+        CHECK(msg.find("Zoom out of range") != std::string::npos);
+
+        // Torch on / off
+        out.clear();
+        msg.clear();
+        controller.Handle("torch on", out, msg);
+        CHECK(msg.empty());
+        const std::string torchOn(out.begin() + 7, out.end());
+        CHECK(torchOn.find("\"torch\":true") != std::string::npos);
+
+        out.clear();
+        msg.clear();
+        controller.Handle("torch off", out, msg);
+        CHECK(msg.empty());
+        const std::string torchOff(out.begin() + 7, out.end());
+        CHECK(torchOff.find("\"torch\":false") != std::string::npos);
+
+        // Torch unavailable camera
+        const std::string frontState = R"JSON({"v": 1, "torch": {"available": false, "on": false}})JSON";
+        controller.OnState(reinterpret_cast<const uint8_t*>(frontState.data()), frontState.size());
+        out.clear();
+        msg.clear();
+        controller.Handle("torch on", out, msg);
+        CHECK(out.empty());
+        CHECK(msg.find("not available") != std::string::npos);
+
+        // Camera name with spaces (restore full state)
+        controller.OnState(reinterpret_cast<const uint8_t*>(stateJson.data()), stateJson.size());
         out.clear();
         msg.clear();
         controller.Handle("camera Front (ID 1)", out, msg);
         CHECK(msg.empty());
         const std::string camPayload(out.begin() + 7, out.end());
         CHECK(camPayload.find("Front (ID 1)") != std::string::npos);
+    }
+
+    void TestMdnsParser()
+    {
+        // Build an RFC 6762 mDNS response with PTR, SRV, and A records using DNS compression pointers.
+        std::vector<uint8_t> pkt;
+        AppendBe16(pkt, 0);      // ID
+        AppendBe16(pkt, 0x8400); // Flags: Response + Authoritative
+        AppendBe16(pkt, 0);      // QDCOUNT
+        AppendBe16(pkt, 1);      // ANCOUNT (PTR)
+        AppendBe16(pkt, 0);      // NSCOUNT
+        AppendBe16(pkt, 2);      // ARCOUNT (SRV + A)
+
+        // Offset 12: _wellcam._tcp.local
+        const size_t serviceOffset = pkt.size();
+        AppendDnsLabel(pkt, "_wellcam");
+        AppendDnsLabel(pkt, "_tcp");
+        AppendDnsLabel(pkt, "local");
+        pkt.push_back(0x00);
+
+        AppendBe16(pkt, 12); // TYPE = PTR
+        AppendBe16(pkt, 1);  // CLASS = IN
+        AppendBe32(pkt, 120);
+        // RDATA: "Wellcam" + pointer to serviceOffset
+        const size_t ptrRdataLenPos = pkt.size();
+        AppendBe16(pkt, 0);
+        const size_t instanceOffset = pkt.size();
+        AppendDnsLabel(pkt, "Wellcam");
+        AppendBe16(pkt, static_cast<uint16_t>(0xC000u | serviceOffset));
+        const uint16_t ptrRdataLen = static_cast<uint16_t>(pkt.size() - instanceOffset);
+        pkt[ptrRdataLenPos] = static_cast<uint8_t>(ptrRdataLen >> 8);
+        pkt[ptrRdataLenPos + 1] = static_cast<uint8_t>(ptrRdataLen & 0xFF);
+
+        // Additional 1: SRV for Wellcam._wellcam._tcp.local -> android-phone.local:11203
+        AppendBe16(pkt, static_cast<uint16_t>(0xC000u | instanceOffset));
+        AppendBe16(pkt, 33); // TYPE = SRV
+        AppendBe16(pkt, 1);  // CLASS = IN
+        AppendBe32(pkt, 120);
+        const size_t srvRdataLenPos = pkt.size();
+        AppendBe16(pkt, 0);
+        const size_t srvRdataStart = pkt.size();
+        AppendBe16(pkt, 0);     // priority
+        AppendBe16(pkt, 0);     // weight
+        AppendBe16(pkt, 11203); // port
+        const size_t targetOffset = pkt.size();
+        AppendDnsLabel(pkt, "android-phone");
+        AppendDnsLabel(pkt, "local");
+        pkt.push_back(0x00);
+        const uint16_t srvRdataLen = static_cast<uint16_t>(pkt.size() - srvRdataStart);
+        pkt[srvRdataLenPos] = static_cast<uint8_t>(srvRdataLen >> 8);
+        pkt[srvRdataLenPos + 1] = static_cast<uint8_t>(srvRdataLen & 0xFF);
+
+        // Snapshot without A record to test fallbackHost
+        std::vector<uint8_t> pktNoA = pkt;
+        pktNoA[11] = 1; // ARCOUNT = 1 (only SRV)
+
+        // Additional 2: A record for android-phone.local -> 192.168.1.42
+        AppendBe16(pkt, static_cast<uint16_t>(0xC000u | targetOffset));
+        AppendBe16(pkt, 1); // TYPE = A
+        AppendBe16(pkt, 1); // CLASS = IN
+        AppendBe32(pkt, 120);
+        AppendBe16(pkt, 4);
+        pkt.push_back(192);
+        pkt.push_back(168);
+        pkt.push_back(1);
+        pkt.push_back(42);
+
+        wellcam::DiscoveredService found;
+        CHECK(wellcam::ParseMdnsResponse(pkt.data(), pkt.size(), "10.0.0.1", found));
+        CHECK(found.host == "192.168.1.42");
+        CHECK(found.port == 11203);
+
+        wellcam::DiscoveredService fallbackFound;
+        CHECK(wellcam::ParseMdnsResponse(pktNoA.data(), pktNoA.size(), "10.0.0.55", fallbackFound));
+        CHECK(fallbackFound.host == "10.0.0.55");
+        CHECK(fallbackFound.port == 11203);
+
+        // Query packet (QR=0) must be ignored
+        std::vector<uint8_t> query = pkt;
+        query[2] = 0x00;
+        query[3] = 0x00;
+        wellcam::DiscoveredService ignored;
+        CHECK(!wellcam::ParseMdnsResponse(query.data(), query.size(), "10.0.0.1", ignored));
     }
 }
 
@@ -238,6 +378,7 @@ int main()
     TestBuildCommand();
     TestStreamParserSyncAndPackets();
     TestControllerStateAndCommands();
+    TestMdnsParser();
     if (g_failures > 0)
     {
         std::fprintf(stderr, "%d check(s) failed.\n", g_failures);

@@ -813,6 +813,22 @@ private fun CameraTab(limits: ExposureLimits?, fps: Int, viewModel: ServerViewMo
                 onPosition = { viewModel.changeIso(Math.round(logValue(it, minIso, maxIso)).toInt()) }
             )
         }
+        if (viewModel.torchAvailable) {
+            val shape = RoundedCornerShape(18.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(ColorSurface, shape)
+                    .border(1.dp, ColorBorder, shape)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = "Torch (Flashlight)", color = Color.White, fontSize = 15.sp)
+                Switch(checked = viewModel.torch, onCheckedChange = viewModel::changeTorch)
+            }
+        }
         Text(
             text = "Manual values apply to the live stream",
             color = ColorMuted,
@@ -995,8 +1011,8 @@ fun CameraServerLandscape(viewModel: ServerViewModel, modifier: Modifier = Modif
     val backend = viewModel.backend
     val cameraOptions = viewModel.cameraOptions
     val cameraLabels = viewModel.cameraLabels
-    var zoom by viewModel::zoom
-    var maxZoom by viewModel::maxZoom
+    val zoom = viewModel.zoom
+    val maxZoom = viewModel.maxZoom
     val onCamera: (String) -> Unit = viewModel::selectCamera
     val cameraLabel = viewModel.cameraLabel
     val exposureLimits = viewModel.exposureLimits
@@ -1123,8 +1139,8 @@ fun CameraServerLandscape(viewModel: ServerViewModel, modifier: Modifier = Modif
                     zoom = zoom,
                     maxZoom = maxZoom,
                     status = status,
-                    onZoom = { zoom = it },
-                    onMaxZoom = { maxZoom = it },
+                    onZoom = viewModel::changeZoom,
+                    onMaxZoom = viewModel::updateMaxZoom,
                     onPlaceholderClick = onPlaceholderClick,
                     onError = onCameraError,
                     modifier = Modifier.weight(1f).fillMaxHeight()
@@ -1163,8 +1179,8 @@ fun CameraServerLandscape(viewModel: ServerViewModel, modifier: Modifier = Modif
                     zoom = zoom,
                     maxZoom = maxZoom,
                     status = status,
-                    onZoom = { zoom = it },
-                    onMaxZoom = { maxZoom = it },
+                    onZoom = viewModel::changeZoom,
+                    onMaxZoom = viewModel::updateMaxZoom,
                     onPlaceholderClick = onPlaceholderClick,
                     onError = onCameraError,
                     modifier = Modifier

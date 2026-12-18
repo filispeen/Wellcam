@@ -3,7 +3,10 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include <cstdio>
 #include <mutex>
+
+#include "mdns_discover.h"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -41,12 +44,23 @@ namespace wellcam
             {
                 Close();
 
+                std::string targetHost = host_;
+                std::string targetPort = port_;
+                if (targetHost.empty() || targetHost == "auto")
+                {
+                    DiscoveredService discovered;
+                    if (!DiscoverWellcamMdns(2000, discovered)) return false;
+                    targetHost = discovered.host;
+                    targetPort = std::to_string(discovered.port);
+                    std::printf("Discovered phone at %s:%s\n", targetHost.c_str(), targetPort.c_str());
+                }
+
                 addrinfo hints{};
                 hints.ai_family = AF_UNSPEC;
                 hints.ai_socktype = SOCK_STREAM;
                 hints.ai_protocol = IPPROTO_TCP;
                 addrinfo* results = nullptr;
-                if (getaddrinfo(host_.c_str(), port_.c_str(), &hints, &results) != 0) return false;
+                if (getaddrinfo(targetHost.c_str(), targetPort.c_str(), &hints, &results) != 0) return false;
 
                 for (addrinfo* ai = results; ai != nullptr; ai = ai->ai_next)
                 {

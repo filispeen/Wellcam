@@ -38,6 +38,8 @@ interface CameraBackend {
     fun exposureLimits(cameraId: String?): ExposureLimits? = null
     fun setExposure(shutterNs: Long?, iso: Int?) {}
     fun currentExposure(): Pair<Long, Int>? = null
+    fun hasTorch(cameraId: String?): Boolean = false
+    fun setTorch(on: Boolean) {}
     fun stop()
 }
 

@@ -127,12 +127,14 @@ libusb на Windows потребує драйвера WinUSB на пристро
 - `bitrate`, `max`, `min` (рядки в Mbps, ефективні значення), `bitrateError` (рядок або null)
 - `shutter`: `manual` (bool), `ns` (витримка в наносекундах), `minNs`, `maxNs` (якщо відомі)
 - `iso`: `manual` (bool), `value`, `min`, `max` (якщо відомі)
+- `zoom`: `value` (число, поточний цифровий зум >= 1.0), `max` (число, максимальний зум активної камери)
+- `torch`: `available` (bool, чи має активна камера спалах), `on` (bool)
 
 Невідомі поля клієнт ігнорує. Клієнт, який не знає тип пакета, пропускає `size` байт.
 
 ### 9.4 Зміна налаштувань (тип 2)
 
-Усі поля необов'язкові, застосовуються в порядку: camera, codec, resolution, fps, constantBitrate, autoBitrate, bitrate/max/min, shutterManual, isoManual, shutterNs, iso. Невалідні значення ігноруються. Після застосування телефон надсилає один пакет стану.
+Усі поля необов'язкові, застосовуються в порядку: camera, codec, resolution, fps, constantBitrate, autoBitrate, bitrate/max/min, shutterManual, isoManual, shutterNs, iso, zoom, torch. Невалідні значення ігноруються. Після застосування телефон надсилає один пакет стану.
 
 - `camera`, `codec`, `resolution`: рядки зі списків стану
 - `fps`: число зі списку `fpsList`
@@ -140,9 +142,21 @@ libusb на Windows потребує драйвера WinUSB на пристро
 - `bitrate`, `max`, `min`: рядки в Mbps; застосовуються лише якщо `autoBitrate` false і всі три поля присутні та проходять перевірку кодера
 - `shutterManual`, `isoManual`: bool
 - `shutterNs`: число, `iso`: число; обмежуються межами зі стану
+- `zoom`: число (float/double); обмежується діапазоном `[1.0, max]` зі стану
+- `torch`: bool; ігнорується (завжди `false`), якщо `torch.available == false`
 
-Shutter і ISO застосовуються на льоту. Зміна camera, codec, resolution, fps, bitrate, constantBitrate перезапускає камеру й кодер: клієнт отримує новий заголовок, config і ключовий кадр посеред потоку. Клієнт має ресинхронізуватись за `WCAM` + `0x02` + кодек, як у розділі 2 крок 9.
+Shutter, ISO, zoom і torch застосовуються на льоту. Зміна camera, codec, resolution, fps, bitrate, constantBitrate перезапускає камеру й кодер: клієнт отримує новий заголовок, config і ключовий кадр посеред потоку. Клієнт має ресинхронізуватись за `WCAM` + `0x02` + кодек, як у розділі 2 крок 9.
 
 ### 9.5 Конфлікти
 
 Перемагає остання зміна. На телефоні вкладка General під час стріму лишається вимкненою, але показує значення, застосовані з клієнта. Вкладка Camera лишається активною. Connection method, адреса і Start/Stop з клієнта не керуються.
+
+## 10. Автовиявлення по Wi-Fi (NSD / mDNS)
+
+У режимі Wi-Fi (TCP) телефон публікує сервіс через Android `NsdManager`:
+
+- тип сервісу: `_wellcam._tcp.`
+- ім'я: `Wellcam` (Android може додати суфікс при колізії в локальній мережі)
+- порт: `11203` (актуальний порт `TcpTransport`)
+
+ПК-клієнт (`--wifi` або `--tcp auto`) надсилає RFC 6762 mDNS PTR-запит на `224.0.0.251:5353` для `_wellcam._tcp.local` (з прапорцем `QU = 1` для unicast-відповіді) і читає записи `PTR`, `SRV` та `A` (із fallback на IP-адресу відправника пакета, якщо запис `A` відсутній у відповіді).

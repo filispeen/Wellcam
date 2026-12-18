@@ -55,6 +55,8 @@ class Camera2Backend(private val context: Context) : CameraBackend {
     private var manualIso: Int? = null
     private var heldShutterNs = DefaultShutterNs
     private var heldIso = DefaultIso
+    private var torchAvailable = false
+    private var torchEnabled = false
 
     @Volatile
     private var lastShutterNs: Long? = null
@@ -83,6 +85,43 @@ class Camera2Backend(private val context: Context) : CameraBackend {
         resolveId(cameraId)?.let { readLimits(manager.getCameraCharacteristics(it)) }
     } catch (e: Exception) {
         null
+    }
+
+    override fun hasTorch(cameraId: String?): Boolean = try {
+        resolveId(cameraId)?.let {
+            manager.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        } ?: false
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun applyTorch(builder: CaptureRequest.Builder) {
+        if (!torchAvailable) return
+        builder.set(
+            CaptureRequest.FLASH_MODE,
+            if (torchEnabled) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
+        )
+    }
+
+    override fun setTorch(on: Boolean) {
+        var request: CaptureRequest? = null
+        var activeSession: CameraCaptureSession? = null
+        var activeHandler: Handler? = null
+        synchronized(lock) {
+            torchEnabled = on
+            val builder = previewBuilder
+            if (builder != null && torchAvailable) {
+                applyTorch(builder)
+                request = builder.build()
+                activeSession = session
+                activeHandler = handler
+            }
+        }
+        val r = request
+        val s = activeSession
+        if (r != null && s != null) {
+            runCatching { s.setRepeatingRequest(r, captureCallback, activeHandler) }
+        }
     }
 
     private fun applyExposure(builder: CaptureRequest.Builder) {
@@ -275,6 +314,8 @@ class Camera2Backend(private val context: Context) : CameraBackend {
                 activeArray = array
                 fpsRange = chosenRange
                 limits = readLimits(chars)
+                torchAvailable = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                if (!torchAvailable) torchEnabled = false
                 frameCapNs = 1_000_000_000L / config.fps.coerceAtLeast(1)
                 maxZoom = zoomLimit.coerceAtLeast(1f)
                 afMode = when {
@@ -364,6 +405,7 @@ class Camera2Backend(private val context: Context) : CameraBackend {
                                 fpsRange?.let { builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
                                 applyZoom(builder)
                                 applyExposure(builder)
+                                applyTorch(builder)
                                 previewBuilder = builder
                                 builder.build()
                             }

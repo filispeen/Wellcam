@@ -27,6 +27,7 @@ import com.filispeen.Wellcam.encoder.BitrateSettings
 import com.filispeen.Wellcam.encoder.EncoderSupport
 import com.filispeen.Wellcam.encoder.VideoCodec
 import com.filispeen.Wellcam.transport.AoaTransport
+import com.filispeen.Wellcam.transport.NsdAdvertiser
 import com.filispeen.Wellcam.transport.CommandSet
 import com.filispeen.Wellcam.transport.CommandStateRequest
 import com.filispeen.Wellcam.transport.ServerState
@@ -64,8 +65,11 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     var encoderSurface by mutableStateOf<Surface?>(null)
         private set
     var streamError by mutableStateOf<String?>(null)
-    var zoom by mutableFloatStateOf(1f)
+    var zoom by mutableFloatStateOf(prefs.getFloat("zoom", 1f).coerceAtLeast(1f))
+        private set
     var maxZoom by mutableFloatStateOf(1f)
+    var torch by mutableStateOf(false)
+        private set
     var shutterManual by mutableStateOf(prefs.getBoolean("shutterManual", false))
         private set
     var isoManual by mutableStateOf(prefs.getBoolean("isoManual", false))
@@ -118,6 +122,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         get() = codecs.firstOrNull { it.label == savedCodec } ?: codecs.firstOrNull()
 
     val exposureLimits: ExposureLimits? by derivedStateOf { backend?.exposureLimits(activeCamera?.id) }
+    val torchAvailable: Boolean by derivedStateOf { backend?.hasTorch(activeCamera?.id) == true }
 
     private val allSizes: List<Size> by derivedStateOf {
         val all = backend?.sizes(activeCamera?.id).orEmpty().ifEmpty { FallbackSizes }
@@ -218,6 +223,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
             .putBoolean("isoManual", isoManual)
             .putLong("shutterNs", shutterNs)
             .putInt("iso", iso)
+            .putFloat("zoom", zoom)
             .apply()
     }
 
@@ -268,6 +274,8 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         }
         root.put("shutter", shutter)
         root.put("iso", isoState)
+        root.put("zoom", JSONObject().put("value", zoom.toDouble()).put("max", maxZoom.toDouble()))
+        root.put("torch", JSONObject().put("available", torchAvailable).put("on", torch && torchAvailable))
         return root.toString()
     }
 
@@ -326,14 +334,48 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
             val value = json.optInt("iso")
             changeIso(if (limits != null) value.coerceIn(limits.minIso, limits.maxIso) else value)
         }
+        if (json.has("zoom")) {
+            val value = json.optDouble("zoom", Double.NaN)
+            if (!value.isNaN()) changeZoom(value.toFloat())
+        }
+        if (json.has("torch")) {
+            changeTorch(json.optBoolean("torch"))
+        }
     }
 
     fun selectCamera(label: String) {
         cameraOptions.firstOrNull { it.label == label }?.let {
             savedCameraId = it.id
             zoom = 1f
+            torch = false
+            cameraBackend.setTorch(false)
             pushState()
         }
+    }
+
+    fun changeZoom(ratio: Float) {
+        val upper = maxOf(maxZoom, 1f)
+        val clamped = ratio.coerceIn(1f, upper)
+        zoom = clamped
+        cameraBackend.setZoom(clamped)
+        pushState()
+    }
+
+    fun updateMaxZoom(value: Float) {
+        val upper = value.coerceAtLeast(1f)
+        maxZoom = upper
+        if (zoom > upper) {
+            zoom = upper
+            cameraBackend.setZoom(upper)
+        }
+        pushState()
+    }
+
+    fun changeTorch(on: Boolean) {
+        val next = on && torchAvailable
+        torch = next
+        cameraBackend.setTorch(next)
+        pushState()
     }
 
     fun selectResolution(value: String) {
@@ -420,6 +462,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         if (state != ServerState.Listening) clientDropped = false
         if (state == ServerState.Connected) streamError = null
         if (state == ServerState.Stopped || state == ServerState.Error) {
+            nsdAdvertiser.stop()
             setOrientationTracking(false)
             StreamService.stop(getApplication())
         }
@@ -431,6 +474,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         if (state == ServerState.Error) streamError = info
         onState(state, info)
     }
+    private val nsdAdvertiser = NsdAdvertiser(application)
     private var server: VideoTransport = tcpTransport
     private val streamer = VideoStreamer().also { it.attach(tcpTransport) }
 
@@ -478,6 +522,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     fun selectAoa(enabled: Boolean) {
         val next: VideoTransport = if (enabled) aoaTransport else tcpTransport
         if (next === server) return
+        nsdAdvertiser.stop()
         server.stop()
         server = next
         streamer.attach(next)
@@ -490,10 +535,12 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     fun startServer() {
         StreamService.start(getApplication())
         setOrientationTracking(true)
+        if (server === tcpTransport) nsdAdvertiser.start(ServerPort)
         server.start()
     }
 
     fun stopServer() {
+        nsdAdvertiser.stop()
         server.stop()
         setOrientationTracking(false)
         StreamService.stop(getApplication())
@@ -503,6 +550,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun failStream(message: String) {
         streamError = message
+        nsdAdvertiser.stop()
         server.stop()
         setOrientationTracking(false)
         StreamService.stop(getApplication())
@@ -540,6 +588,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        nsdAdvertiser.stop()
         streamer.stop()
         server.stop()
         cameraBackend.stop()
