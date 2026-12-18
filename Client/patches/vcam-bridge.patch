@@ -191,7 +191,7 @@ index 3c384d4..5fce5f0 100644
  	// 
  	// KSPROPSETID_Pin, KSPROPSETID_Topology, PROPSETID_VIDCAP_CAMERACONTROL, PROPSETID_VIDCAP_VIDEOPROCAMP
 diff --git a/VCamSampleSource/MediaStream.cpp b/VCamSampleSource/MediaStream.cpp
-index baf739f..09c6e70 100644
+index baf739f..ea9b7d5 100644
 --- a/VCamSampleSource/MediaStream.cpp
 +++ b/VCamSampleSource/MediaStream.cpp
 @@ -1,4 +1,6 @@
@@ -201,7 +201,7 @@ index baf739f..09c6e70 100644
  #include "Undocumented.h"
  #include "Tools.h"
  #include "EnumNames.h"
-@@ -6,10 +8,12 @@
+@@ -6,6 +8,7 @@
  #include "FrameGenerator.h"
  #include "MediaStream.h"
  #include "MediaSource.h"
@@ -209,12 +209,7 @@ index baf739f..09c6e70 100644
  
  HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
  {
- 	RETURN_HR_IF_NULL(E_POINTER, source);
-+	FrameBridge::TraceEnabled() = true;
- 	_source = source;
- 	_index = index;
- 
-@@ -20,11 +24,22 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
+@@ -20,11 +23,22 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
  
  	RETURN_IF_FAILED(MFCreateEventQueue(&_queue));
  
@@ -240,7 +235,7 @@ index baf739f..09c6e70 100644
  
  	wil::com_ptr_nothrow<IMFMediaType> rgbType;
  	RETURN_IF_FAILED(MFCreateMediaType(&rgbType));
-@@ -35,12 +50,12 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
+@@ -35,12 +49,12 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
  	rgbType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
  	rgbType->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
  	MFSetAttributeRatio(rgbType.get(), MF_MT_FRAME_RATE, 30, 1);
@@ -256,7 +251,7 @@ index baf739f..09c6e70 100644
  	{
  		wil::com_ptr_nothrow<IMFMediaType> nv12Type;
  		RETURN_IF_FAILED(MFCreateMediaType(&nv12Type));
-@@ -49,13 +64,13 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
+@@ -49,13 +63,13 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
  		nv12Type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
  		nv12Type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
  		MFSetAttributeSize(nv12Type.get(), MF_MT_FRAME_SIZE, NUM_IMAGE_COLS, NUM_IMAGE_ROWS);
@@ -272,7 +267,7 @@ index baf739f..09c6e70 100644
  	}
  
  	RETURN_IF_FAILED_MSG(MFCreateStreamDescriptor(_index, (DWORD)types.size(), types.get(), &_descriptor), "MFCreateStreamDescriptor failed");
-@@ -64,25 +79,81 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
+@@ -64,25 +78,81 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
  	RETURN_IF_FAILED(_descriptor->GetMediaTypeHandler(&handler));
  	TraceMFAttributes(handler.get(), L"MediaTypeHandler");
  	RETURN_IF_FAILED(handler->SetCurrentMediaType(types[0]));
@@ -359,7 +354,7 @@ index baf739f..09c6e70 100644
  	RETURN_IF_FAILED(_queue->QueueEventParamVar(MEStreamStarted, GUID_NULL, S_OK, nullptr));
  	_state = MF_STREAM_STATE_RUNNING;
  	return S_OK;
-@@ -106,17 +177,14 @@ MFSampleAllocatorUsage MediaStream::GetAllocatorUsage()
+@@ -106,17 +176,14 @@ MFSampleAllocatorUsage MediaStream::GetAllocatorUsage()
  HRESULT MediaStream::SetAllocator(IUnknown* allocator)
  {
  	RETURN_HR_IF_NULL(E_POINTER, allocator);
@@ -379,7 +374,7 @@ index baf739f..09c6e70 100644
  	return S_OK;
  }
  
-@@ -193,6 +261,7 @@ STDMETHODIMP MediaStream::GetMediaSource(IMFMediaSource** ppMediaSource)
+@@ -193,6 +260,7 @@ STDMETHODIMP MediaStream::GetMediaSource(IMFMediaSource** ppMediaSource)
  STDMETHODIMP MediaStream::GetStreamDescriptor(IMFStreamDescriptor** ppStreamDescriptor)
  {
  	WINTRACE(L"MediaStream::GetStreamDescriptor");
@@ -387,7 +382,7 @@ index baf739f..09c6e70 100644
  	RETURN_HR_IF_NULL(E_POINTER, ppStreamDescriptor);
  	*ppStreamDescriptor = nullptr;
  	winrt::slim_lock_guard lock(_lock);
-@@ -206,16 +275,81 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
+@@ -206,16 +274,81 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
  {
  	//WINTRACE(L"MediaStream::RequestSample pToken:%p", pToken);
  	winrt::slim_lock_guard lock(_lock);
@@ -473,7 +468,7 @@ index baf739f..09c6e70 100644
  
  	if (pToken)
  	{
-@@ -229,6 +363,7 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
+@@ -229,6 +362,7 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
  STDMETHODIMP MediaStream::SetStreamState(MF_STREAM_STATE value)
  {
  	WINTRACE(L"MediaStream::SetStreamState current:%u value:%u", _state, value);
@@ -481,7 +476,7 @@ index baf739f..09c6e70 100644
  	if (_state = value)
  		return S_OK;
  	switch (value)
-@@ -267,6 +402,7 @@ STDMETHODIMP MediaStream::GetStreamState(MF_STREAM_STATE* value)
+@@ -267,6 +401,7 @@ STDMETHODIMP MediaStream::GetStreamState(MF_STREAM_STATE* value)
  STDMETHODIMP_(NTSTATUS) MediaStream::KsProperty(PKSPROPERTY property, ULONG length, LPVOID data, ULONG dataLength, ULONG* bytesReturned)
  {
  	WINTRACE(L"MediaStream::KsProperty len:%u data:%p dataLength:%u", length, data, dataLength);

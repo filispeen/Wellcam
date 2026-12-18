@@ -33,10 +33,11 @@ namespace FrameBridge
     constexpr wchar_t MappingName[] = L"Global\\CppVirtualCamera.Frame";
     constexpr wchar_t Sddl[] = L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;LS)(A;;GA;;;AU)";
     constexpr wchar_t TracePath[] = L"C:\\ProgramData\\WellcamBridge.log";
+    constexpr wchar_t TraceMarkerPath[] = L"C:\\ProgramData\\WellcamBridge.trace";
 
     inline bool& TraceEnabled()
     {
-        static bool enabled = false;
+        static bool enabled = GetFileAttributesW(TraceMarkerPath) != INVALID_FILE_ATTRIBUTES;
         return enabled;
     }
 

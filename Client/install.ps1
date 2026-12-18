@@ -60,4 +60,4 @@ $msbuild = Join-Path $vs "MSBuild\Current\Bin\MSBuild.exe"
 & $msbuild $solution /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=$Toolset /m /v:minimal
 if ($LASTEXITCODE -ne 0) { throw "MSBuild failed" }
 
-Write-Host "Built upstream\x64\Release. Next: regsvr32 VCamSampleSource.dll from an elevated terminal, then run VCamSample.exe."
+Write-Host "Built upstream\x64\Release. Next: copy DLLs to a system-readable folder, run regsvr32 VCamSampleSource.dll from an elevated terminal, then run wellcam_connect.exe."

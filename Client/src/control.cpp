@@ -182,6 +182,16 @@ namespace wellcam
         std::ostringstream out;
         out << "camera: " << Str(state_, "camera") << " (" << JoinArray(state_, "cameras") << ")\n";
         out << "resolution: " << Str(state_, "resolution") << "\n";
+        if (state_.contains("resolutions") && state_["resolutions"].is_array())
+        {
+            for (const auto& group : state_["resolutions"])
+            {
+                if (!group.is_object()) continue;
+                const std::string sizes = JoinArray(group, "sizes");
+                if (sizes.empty()) continue;
+                out << "  " << Str(group, "ratio") << ": " << sizes << "\n";
+            }
+        }
         out << "fps: " << Num(state_, "fps") << " (" << JoinArray(state_, "fpsList") << ")\n";
         out << "codec: " << Str(state_, "codec") << " (" << JoinArray(state_, "codecs") << ")\n";
         out << "bitrate: " << (Flag(state_, "autoBitrate") ? "auto " : "manual ") << Str(state_, "bitrate") << " max "
