@@ -7,7 +7,7 @@ This kit is an integration layer for the public `smourier/VCamSample` Media Foun
 - Your C++ application decodes H.264 or MJPEG to uncompressed BGRA (or uses an existing decoded frame).
 - Create a `FrameBridge::Writer`, call `Open()` once, then `Write(bgra, width, height)` for each frame from that same process.
 - The Media Foundation source DLL is loaded by Windows camera infrastructure in other processes, so the camera source cannot safely consume ordinary in-process pointers. It reads the latest frame through a named shared-memory mapping.
-- The camera advertises NV12 (preferred) and RGB32 at 30 fps. Its size is the size announced in the bridge by the client at start (1920x1080 by default, or `--size`), read when the camera is created. The bridge carries BGRA, the camera converts to NV12 per frame.
+- The camera advertises NV12 (preferred) and RGB32 at the frame rate announced in the bridge by the client at start (30 fps by default, or `--fps`, up to 120 fps), with the size announced at start (1920x1080 by default, or `--size`). `wellcam_connect.exe` publishes NV12 directly so the camera source copies frames straight into NV12 samples without per-frame color conversion (BGRA writers such as `FrameSender.cpp` remain supported).
 
 **Important:** H.264/MJPEG are encoded formats. A virtual camera generally publishes decoded video frames, not the incoming compressed bitstream directly. This kit's demo sender uses Media Foundation Source Reader to decode a video file or URL to BGRA. For a live H.264/MJPEG stream already handled by your app, integrate the `WriteBGRA` call after your existing decoder.
 
@@ -117,6 +117,7 @@ build\Release\wellcam_connect.exe --tcp 192.168.1.50:11203
 - Default is the USB cable (AOA). It needs WinUSB (Zadig) as described in `Server\docs\AOA_PROTOCOL.md`. `--vid` and `--pid` (hex) limit which device is probed.
 - `--tcp host:port` is for Wi-Fi; set Connection to Wi-Fi on the phone.
 - `--size WxH` sets the camera output size (default 1920x1080). The stream is rotated, scaled and letterboxed into it.
+- `--fps N` sets the virtual camera frame rate (1..120, default 30). Must match or exceed the phone stream FPS for 60 fps output.
 - `--decoder auto|cpu|gpu` selects decoding. `auto` (default) uses D3D11VA (AMD, NVIDIA and Intel) and falls back to the CPU when the GPU cannot decode the stream. `--gpu INDEX` picks the adapter.
 - `--offset DEGREES` is added to the rotation from the stream header (default 180, calibrated for the phone held vertical). Command `r` adds another 90 at runtime.
 - The client reconnects automatically when the stream or cable drops.
@@ -139,6 +140,6 @@ If the camera remains listed, reboot or restart the Windows camera/frame-server 
 
 - Windows 10 does not expose the same `MFCreateVirtualCamera` API; this kit targets Windows 11.
 - The shared-memory transport carries decoded BGRA frames, not H.264/MJPEG packets.
-- Camera resolution is fixed when an application opens the camera (see section 4); 30 fps is fixed.
+- Camera resolution and frame rate are fixed when the virtual camera is created at client start (`--size` and `--fps`).
 - The patch modifies an upstream sample. Review its license and source before redistribution.
 - This integration has not been compiled or run in this environment. Verify it on your target Windows/SDK version; it is provided as source and integration instructions, not as a prebuilt guaranteed-working driver.

@@ -191,7 +191,7 @@ index 3c384d4..5fce5f0 100644
  	// 
  	// KSPROPSETID_Pin, KSPROPSETID_Topology, PROPSETID_VIDCAP_CAMERACONTROL, PROPSETID_VIDCAP_VIDEOPROCAMP
 diff --git a/VCamSampleSource/MediaStream.cpp b/VCamSampleSource/MediaStream.cpp
-index baf739f..ea9b7d5 100644
+index baf739f..70a7429 100644
 --- a/VCamSampleSource/MediaStream.cpp
 +++ b/VCamSampleSource/MediaStream.cpp
 @@ -1,4 +1,6 @@
@@ -209,7 +209,7 @@ index baf739f..ea9b7d5 100644
  
  HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
  {
-@@ -20,11 +23,22 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
+@@ -20,11 +23,24 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
  
  	RETURN_IF_FAILED(MFCreateEventQueue(&_queue));
  
@@ -218,16 +218,18 @@ index baf739f..ea9b7d5 100644
  
 -#define NUM_IMAGE_COLS 1280 // 640
 -#define NUM_IMAGE_ROWS 960 //480
-+	if (!FrameBridge::PeekSize(_width, _height))
++	if (!FrameBridge::PeekConfig(_width, _height, _fps))
 +	{
 +		_width = FrameBridge::DefaultWidth;
 +		_height = FrameBridge::DefaultHeight;
-+		FrameBridge::Trace("camera uses default size, bridge not readable", _width);
++		_fps = FrameBridge::DefaultFps;
++		FrameBridge::Trace("camera uses default config, bridge not readable", _width);
 +	}
 +	else
 +	{
-+		FrameBridge::Trace("camera uses bridge size, width", _width);
-+		FrameBridge::Trace("camera uses bridge size, height", _height);
++		FrameBridge::Trace("camera uses bridge width", _width);
++		FrameBridge::Trace("camera uses bridge height", _height);
++		FrameBridge::Trace("camera uses bridge fps", _fps);
 +	}
 +
 +	const UINT32 NUM_IMAGE_COLS = _width;
@@ -235,12 +237,14 @@ index baf739f..ea9b7d5 100644
  
  	wil::com_ptr_nothrow<IMFMediaType> rgbType;
  	RETURN_IF_FAILED(MFCreateMediaType(&rgbType));
-@@ -35,12 +49,12 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
+@@ -34,13 +50,13 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
+ 	rgbType->SetUINT32(MF_MT_DEFAULT_STRIDE, NUM_IMAGE_COLS * 4);
  	rgbType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
  	rgbType->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
- 	MFSetAttributeRatio(rgbType.get(), MF_MT_FRAME_RATE, 30, 1);
+-	MFSetAttributeRatio(rgbType.get(), MF_MT_FRAME_RATE, 30, 1);
 -	auto bitrate = (uint32_t)(NUM_IMAGE_COLS * NUM_IMAGE_ROWS * 4 * 8 * 30);
-+	const uint64_t wideBitrate = (uint64_t)NUM_IMAGE_COLS * NUM_IMAGE_ROWS * 4 * 8 * 30;
++	MFSetAttributeRatio(rgbType.get(), MF_MT_FRAME_RATE, _fps, 1);
++	const uint64_t wideBitrate = (uint64_t)NUM_IMAGE_COLS * NUM_IMAGE_ROWS * 4 * 8 * _fps;
 +	auto bitrate = (uint32_t)(wideBitrate > UINT32_MAX ? UINT32_MAX : wideBitrate);
  	rgbType->SetUINT32(MF_MT_AVG_BITRATE, bitrate);
  	MFSetAttributeRatio(rgbType.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
@@ -251,15 +255,18 @@ index baf739f..ea9b7d5 100644
  	{
  		wil::com_ptr_nothrow<IMFMediaType> nv12Type;
  		RETURN_IF_FAILED(MFCreateMediaType(&nv12Type));
-@@ -49,13 +63,13 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
+@@ -49,13 +65,14 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
  		nv12Type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
  		nv12Type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
  		MFSetAttributeSize(nv12Type.get(), MF_MT_FRAME_SIZE, NUM_IMAGE_COLS, NUM_IMAGE_ROWS);
 -		nv12Type->SetUINT32(MF_MT_DEFAULT_STRIDE, (UINT)(NUM_IMAGE_COLS * 1.5));
+-		MFSetAttributeRatio(nv12Type.get(), MF_MT_FRAME_RATE, 30, 1);
 +		nv12Type->SetUINT32(MF_MT_DEFAULT_STRIDE, NUM_IMAGE_COLS);
- 		MFSetAttributeRatio(nv12Type.get(), MF_MT_FRAME_RATE, 30, 1);
++		MFSetAttributeRatio(nv12Type.get(), MF_MT_FRAME_RATE, _fps, 1);
  		// frame size * pixel bit size * framerate
- 		bitrate = (uint32_t)(NUM_IMAGE_COLS * 1.5 * NUM_IMAGE_ROWS * 8 * 30);
+-		bitrate = (uint32_t)(NUM_IMAGE_COLS * 1.5 * NUM_IMAGE_ROWS * 8 * 30);
++		const uint64_t nv12WideBitrate = (uint64_t)NUM_IMAGE_COLS * NUM_IMAGE_ROWS * 12 * _fps;
++		bitrate = (uint32_t)(nv12WideBitrate > UINT32_MAX ? UINT32_MAX : nv12WideBitrate);
  		nv12Type->SetUINT32(MF_MT_AVG_BITRATE, bitrate);
  		MFSetAttributeRatio(nv12Type.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
 -		types[1] = nv12Type.detach();
@@ -267,7 +274,7 @@ index baf739f..ea9b7d5 100644
  	}
  
  	RETURN_IF_FAILED_MSG(MFCreateStreamDescriptor(_index, (DWORD)types.size(), types.get(), &_descriptor), "MFCreateStreamDescriptor failed");
-@@ -64,25 +78,81 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
+@@ -64,25 +81,112 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
  	RETURN_IF_FAILED(_descriptor->GetMediaTypeHandler(&handler));
  	TraceMFAttributes(handler.get(), L"MediaTypeHandler");
  	RETURN_IF_FAILED(handler->SetCurrentMediaType(types[0]));
@@ -319,6 +326,37 @@ index baf739f..ea9b7d5 100644
 +		std::memset(destination, 16, luma);
 +		std::memset(destination + luma, 128, luma / 2);
 +	}
++
++	inline uint8_t ClampByte(int value)
++	{
++		return static_cast<uint8_t>(value < 0 ? 0 : (value > 255 ? 255 : value));
++	}
++
++	void ConvertNv12ToBgra(const uint8_t* nv12, uint32_t width, uint32_t height, uint8_t* destination)
++	{
++		const uint8_t* yPlane = nv12;
++		const uint8_t* uvPlane = nv12 + static_cast<size_t>(width) * height;
++		const size_t dstStride = static_cast<size_t>(width) * 4;
++
++		for (uint32_t y = 0; y < height; ++y)
++		{
++			const uint8_t* yRow = yPlane + static_cast<size_t>(y) * width;
++			const uint8_t* uvRow = uvPlane + static_cast<size_t>(y / 2) * width;
++			uint8_t* dstRow = destination + static_cast<size_t>(y) * dstStride;
++
++			for (uint32_t x = 0; x < width; ++x)
++			{
++				const int c = static_cast<int>(yRow[x]) - 16;
++				const int d = static_cast<int>(uvRow[x & ~1u]) - 128;
++				const int e = static_cast<int>(uvRow[(x & ~1u) + 1]) - 128;
++				uint8_t* px = dstRow + static_cast<size_t>(x) * 4;
++				px[0] = ClampByte((298 * c + 541 * d + 128) >> 8);
++				px[1] = ClampByte((298 * c - 55 * d - 136 * e + 128) >> 8);
++				px[2] = ClampByte((298 * c + 459 * e + 128) >> 8);
++				px[3] = 255;
++			}
++		}
++	}
 +}
 +
  HRESULT MediaStream::Start(IMFMediaType* type)
@@ -354,7 +392,7 @@ index baf739f..ea9b7d5 100644
  	RETURN_IF_FAILED(_queue->QueueEventParamVar(MEStreamStarted, GUID_NULL, S_OK, nullptr));
  	_state = MF_STREAM_STATE_RUNNING;
  	return S_OK;
-@@ -106,17 +176,14 @@ MFSampleAllocatorUsage MediaStream::GetAllocatorUsage()
+@@ -106,17 +210,14 @@ MFSampleAllocatorUsage MediaStream::GetAllocatorUsage()
  HRESULT MediaStream::SetAllocator(IUnknown* allocator)
  {
  	RETURN_HR_IF_NULL(E_POINTER, allocator);
@@ -374,7 +412,7 @@ index baf739f..ea9b7d5 100644
  	return S_OK;
  }
  
-@@ -193,6 +260,7 @@ STDMETHODIMP MediaStream::GetMediaSource(IMFMediaSource** ppMediaSource)
+@@ -193,6 +294,7 @@ STDMETHODIMP MediaStream::GetMediaSource(IMFMediaSource** ppMediaSource)
  STDMETHODIMP MediaStream::GetStreamDescriptor(IMFStreamDescriptor** ppStreamDescriptor)
  {
  	WINTRACE(L"MediaStream::GetStreamDescriptor");
@@ -382,7 +420,7 @@ index baf739f..ea9b7d5 100644
  	RETURN_HR_IF_NULL(E_POINTER, ppStreamDescriptor);
  	*ppStreamDescriptor = nullptr;
  	winrt::slim_lock_guard lock(_lock);
-@@ -206,16 +274,81 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
+@@ -206,16 +308,110 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
  {
  	//WINTRACE(L"MediaStream::RequestSample pToken:%p", pToken);
  	winrt::slim_lock_guard lock(_lock);
@@ -411,11 +449,10 @@ index baf739f..ea9b7d5 100644
 +		FrameBridge::Trace("RequestSample first call", 0);
 +	}
  	RETURN_IF_FAILED(sample->SetSampleTime(MFGetSystemTime()));
- 	RETURN_IF_FAILED(sample->SetSampleDuration(333333));
- 
--	// generate frame
--	wil::com_ptr_nothrow<IMFSample> outSample;
--	RETURN_IF_FAILED(_generator.Generate(sample.get(), _format, &outSample));
+-	RETURN_IF_FAILED(sample->SetSampleDuration(333333));
++	const LONGLONG sampleDuration = 10000000LL / (_fps > 0 ? _fps : 30);
++	RETURN_IF_FAILED(sample->SetSampleDuration(sampleDuration));
++
 +	wil::com_ptr_nothrow<IMFMediaBuffer> frameBuffer;
 +	RETURN_IF_FAILED(sample->ConvertToContiguousBuffer(&frameBuffer));
 +	BYTE* destination = nullptr;
@@ -431,16 +468,28 @@ index baf739f..ea9b7d5 100644
 +	}
 +	uint32_t frameWidth = 0;
 +	uint32_t frameHeight = 0;
++	FrameBridge::PixelFormat frameFormat = FrameBridge::PixelFormat::NV12;
 +	bool gotFrame = false;
++	bool directCopy = false;
 +	if (nv12)
 +	{
-+		const DWORD bgraBytes = _width * _height * 4;
-+		if (_bgra.size() != bgraBytes) _bgra.resize(bgraBytes);
-+		gotFrame = FrameBridge::ReadBGRA(_bgra.data(), bgraBytes, frameWidth, frameHeight);
++		if (FrameBridge::ReadNV12(destination, maxLength, frameWidth, frameHeight))
++		{
++			gotFrame = true;
++			directCopy = true;
++			frameFormat = FrameBridge::PixelFormat::NV12;
++		}
++		else
++		{
++			const DWORD bgraBytes = _width * _height * 4;
++			if (_scratch.size() != bgraBytes) _scratch.resize(bgraBytes);
++			gotFrame = FrameBridge::ReadFrame(_scratch.data(), bgraBytes, frameWidth, frameHeight, frameFormat);
++		}
 +	}
 +	else
 +	{
-+		gotFrame = FrameBridge::ReadBGRA(destination, maxLength, frameWidth, frameHeight);
++		gotFrame = FrameBridge::ReadFrame(destination, maxLength, frameWidth, frameHeight, frameFormat);
++		directCopy = gotFrame && frameFormat == FrameBridge::PixelFormat::BGRA;
 +	}
 +	if (!gotFrame || frameWidth != _width || frameHeight != _height)
 +	{
@@ -454,7 +503,23 @@ index baf739f..ea9b7d5 100644
 +	}
 +	else
 +	{
-+		if (nv12) ConvertBgraToNv12(_bgra.data(), _width, _height, destination);
++		if (!directCopy)
++		{
++			if (nv12)
++			{
++				if (frameFormat == FrameBridge::PixelFormat::NV12)
++					std::memcpy(destination, _scratch.data(), frameBytes);
++				else
++					ConvertBgraToNv12(_scratch.data(), _width, _height, destination);
++			}
++			else
++			{
++				const DWORD nv12Bytes = _width * _height / 2 * 3;
++				if (_scratch.size() != nv12Bytes) _scratch.resize(nv12Bytes);
++				std::memcpy(_scratch.data(), destination, nv12Bytes);
++				ConvertNv12ToBgra(_scratch.data(), _width, _height, destination);
++			}
++		}
 +		if (_lastFrameState != 1)
 +		{
 +			_lastFrameState = 1;
@@ -463,12 +528,15 @@ index baf739f..ea9b7d5 100644
 +	}
 +	RETURN_IF_FAILED(frameBuffer->SetCurrentLength(frameBytes));
 +	RETURN_IF_FAILED(frameBuffer->Unlock());
-+
+ 
+-	// generate frame
+-	wil::com_ptr_nothrow<IMFSample> outSample;
+-	RETURN_IF_FAILED(_generator.Generate(sample.get(), _format, &outSample));
 +	wil::com_ptr_nothrow<IMFSample> outSample = sample;
  
  	if (pToken)
  	{
-@@ -229,6 +362,7 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
+@@ -229,6 +425,7 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
  STDMETHODIMP MediaStream::SetStreamState(MF_STREAM_STATE value)
  {
  	WINTRACE(L"MediaStream::SetStreamState current:%u value:%u", _state, value);
@@ -476,7 +544,7 @@ index baf739f..ea9b7d5 100644
  	if (_state = value)
  		return S_OK;
  	switch (value)
-@@ -267,6 +401,7 @@ STDMETHODIMP MediaStream::GetStreamState(MF_STREAM_STATE* value)
+@@ -267,6 +464,7 @@ STDMETHODIMP MediaStream::GetStreamState(MF_STREAM_STATE* value)
  STDMETHODIMP_(NTSTATUS) MediaStream::KsProperty(PKSPROPERTY property, ULONG length, LPVOID data, ULONG dataLength, ULONG* bytesReturned)
  {
  	WINTRACE(L"MediaStream::KsProperty len:%u data:%p dataLength:%u", length, data, dataLength);
@@ -485,17 +553,18 @@ index baf739f..ea9b7d5 100644
  	RETURN_HR_IF_NULL(E_POINTER, bytesReturned);
  	winrt::slim_lock_guard lock(_lock);
 diff --git a/VCamSampleSource/MediaStream.h b/VCamSampleSource/MediaStream.h
-index 7c2c640..3b36d1e 100644
+index 7c2c640..c89de3d 100644
 --- a/VCamSampleSource/MediaStream.h
 +++ b/VCamSampleSource/MediaStream.h
-@@ -57,4 +57,10 @@ private:
+@@ -57,4 +57,11 @@ private:
  	wil::com_ptr_nothrow<IMFMediaSource> _source;
  	wil::com_ptr_nothrow<IMFVideoSampleAllocatorEx> _allocator;
  	int _index;
 +	UINT32 _width = 1280;
 +	UINT32 _height = 720;
++	UINT32 _fps = 30;
 +	int _lastFrameState = 0;
-+	std::vector<uint8_t> _bgra;
++	std::vector<uint8_t> _scratch;
 +	bool _loggedRequest = false;
 +	bool _loggedEntry = false;
  };

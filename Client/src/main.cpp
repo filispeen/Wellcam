@@ -41,6 +41,7 @@ namespace
         int offset = 180;
         uint32_t width = 0;
         uint32_t height = 0;
+        uint32_t fps = FrameBridge::DefaultFps;
         wellcam::DecoderMode decoder = wellcam::DecoderMode::Auto;
         int gpu = 0;
         bool virtualCamera = true;
@@ -57,6 +58,7 @@ namespace
             "  --pid HEX           phone product id filter for --aoa\n"
             "  --offset DEGREES    rotation added to the header rotation (default 180)\n"
             "  --size WxH          camera output size, stream is letterboxed into it (default 1920x1080)\n"
+            "  --fps N             virtual camera frame rate, 1..120 (default 30)\n"
             "  --decoder MODE      auto (default), cpu or gpu (D3D11VA, any vendor)\n"
             "  --gpu INDEX         adapter index for GPU decoding (default 0)\n"
             "  --no-vcam           do not create the virtual camera, only fill the frame bridge\n"
@@ -126,6 +128,12 @@ namespace
                 options.width = w;
                 options.height = h;
             }
+            else if (arg == "--fps" && hasValue)
+            {
+                const int fps = std::atoi(argv[++i]);
+                if (fps < static_cast<int>(FrameBridge::MinFps) || fps > static_cast<int>(FrameBridge::MaxFps)) return false;
+                options.fps = static_cast<uint32_t>(fps);
+            }
             else
             {
                 return false;
@@ -162,7 +170,7 @@ int main(int argc, char** argv)
     }
 
     wellcam::Renderer renderer(writer, options.width, options.height);
-    writer.Announce(renderer.OutputWidth(), renderer.OutputHeight());
+    writer.Announce(renderer.OutputWidth(), renderer.OutputHeight(), options.fps, FrameBridge::PixelFormat::NV12);
 
     wellcam::VirtualCamera camera;
     if (options.virtualCamera)
@@ -229,8 +237,9 @@ int main(int argc, char** argv)
                                    if (!reportedOutput)
                                    {
                                        reportedOutput = true;
-                                       std::printf("Camera output: %ux%u, decoding on %s\n",
+                                       std::printf("Camera output: %ux%u @ %u fps (NV12), decoding on %s\n",
                                                    renderer.OutputWidth(), renderer.OutputHeight(),
+                                                   options.fps,
                                                    decoder.LastFrameHardware() ? "GPU" : "CPU");
                                    }
                                }
