@@ -16,6 +16,7 @@
 #include "FrameBridge.h"
 #include "control.h"
 #include "decoder.h"
+#include "latency_stats.h"
 #include "protocol.h"
 #include "renderer.h"
 #include "transport.h"
@@ -45,6 +46,7 @@ namespace
         wellcam::DecoderMode decoder = wellcam::DecoderMode::Auto;
         int gpu = 0;
         bool virtualCamera = true;
+        bool profile = false;
     };
 
     void PrintUsage()
@@ -62,6 +64,7 @@ namespace
             "  --fps N             virtual camera frame rate, 1..120 (default 30)\n"
             "  --decoder MODE      auto (default), cpu or gpu (D3D11VA, any vendor)\n"
             "  --gpu INDEX         adapter index for GPU decoding (default 0)\n"
+            "  --profile           print 5s latency stats (decode, render, bridge_write, bridge_age)\n"
             "  --no-vcam           do not create the virtual camera, only fill the frame bridge\n"
             "Type commands and press Enter: help, state, show, camera, resolution, fps, codec, cbr, bitrate, shutter, iso, zoom, torch, r (rotate output by 90 degrees), q (quit)\n"
             "Run from an elevated terminal.\n");
@@ -87,6 +90,10 @@ namespace
             else if (arg == "--no-vcam")
             {
                 options.virtualCamera = false;
+            }
+            else if (arg == "--profile")
+            {
+                options.profile = true;
             }
             else if (arg == "--tcp" && hasValue)
             {
@@ -216,6 +223,12 @@ int main(int argc, char** argv)
     uint64_t frames = 0;
     bool reportedOutput = false;
     bool gotHeader = false;
+    bool lastDirectNv12 = false;
+    uint64_t lastBridgeReadSeq = 0;
+    wellcam::LatencyWindow decodeStats;
+    wellcam::LatencyWindow renderStats;
+    wellcam::LatencyWindow bridgeWriteStats;
+    wellcam::LatencyWindow bridgeAgeStats;
 
     wellcam::StreamParser parser(
         [&](const wellcam::StreamHeader& header) {
@@ -238,9 +251,20 @@ int main(int argc, char** argv)
             decoder.Decode(packet.data, packet.size, static_cast<int64_t>(packet.pts),
                            [&](const AVFrame& frame) {
                                renderer.SetRotation(headerRotation + options.offset + phoneRotation + extraRotation);
-                               if (renderer.Present(frame))
+                               wellcam::RenderTimings timings;
+                               if (renderer.Present(frame, options.profile ? &timings : nullptr))
                                {
                                    ++frames;
+                                   if (options.profile)
+                                   {
+                                       decodeStats.Record(decoder.LastDecodeMs());
+                                       renderStats.Record(timings.renderMs);
+                                       bridgeWriteStats.Record(timings.bridgeWriteMs);
+                                       lastDirectNv12 = timings.directNv12;
+                                       uint64_t ageUs = 0;
+                                       if (writer.TryReadLastBridgeAgeUs(lastBridgeReadSeq, ageUs))
+                                           bridgeAgeStats.Record(static_cast<double>(ageUs) / 1000.0);
+                                   }
                                    if (!reportedOutput)
                                    {
                                        reportedOutput = true;
@@ -275,6 +299,10 @@ int main(int argc, char** argv)
         parser.Reset();
         controller.Reset();
         gotHeader = false;
+        decodeStats.Reset();
+        renderStats.Reset();
+        bridgeWriteStats.Reset();
+        bridgeAgeStats.Reset();
         {
             std::lock_guard<std::mutex> lock(inputMutex);
             inputLines.clear();
@@ -340,8 +368,45 @@ int main(int argc, char** argv)
 
             if (SecondsSince(lastStats) >= 5.0)
             {
-                const double fps = static_cast<double>(frames - statsFrames) / SecondsSince(lastStats);
+                const double elapsed = SecondsSince(lastStats);
+                const double fps = static_cast<double>(frames - statsFrames) / elapsed;
                 std::printf("%.1f fps, skipped %zu bytes\n", fps, parser.SkippedBytes());
+                if (options.profile)
+                {
+                    const auto dec = decodeStats.Summary();
+                    const auto ren = renderStats.Summary();
+                    const auto brw = bridgeWriteStats.Summary();
+                    const auto age = bridgeAgeStats.Summary();
+                    if (age.count > 0)
+                    {
+                        std::printf(
+                            "Profile (5s, %s): decode avg=%.2f p50=%.2f p95=%.2f max=%.2f ms | "
+                            "render avg=%.2f p95=%.2f max=%.2f ms | "
+                            "bridge_write avg=%.2f p95=%.2f max=%.2f ms | "
+                            "bridge_age avg=%.2f p95=%.2f max=%.2f ms (n=%zu)\n",
+                            lastDirectNv12 ? "direct-nv12" : "sws-nv12",
+                            dec.avgMs, dec.p50Ms, dec.p95Ms, dec.maxMs,
+                            ren.avgMs, ren.p95Ms, ren.maxMs,
+                            brw.avgMs, brw.p95Ms, brw.maxMs,
+                            age.avgMs, age.p95Ms, age.maxMs, age.count);
+                    }
+                    else
+                    {
+                        std::printf(
+                            "Profile (5s, %s): decode avg=%.2f p50=%.2f p95=%.2f max=%.2f ms | "
+                            "render avg=%.2f p95=%.2f max=%.2f ms | "
+                            "bridge_write avg=%.2f p95=%.2f max=%.2f ms | "
+                            "bridge_age=n/a\n",
+                            lastDirectNv12 ? "direct-nv12" : "sws-nv12",
+                            dec.avgMs, dec.p50Ms, dec.p95Ms, dec.maxMs,
+                            ren.avgMs, ren.p95Ms, ren.maxMs,
+                            brw.avgMs, brw.p95Ms, brw.maxMs);
+                    }
+                    decodeStats.Reset();
+                    renderStats.Reset();
+                    bridgeWriteStats.Reset();
+                    bridgeAgeStats.Reset();
+                }
                 statsFrames = frames;
                 lastStats = Clock::now();
             }

@@ -5,8 +5,13 @@
 #include <string>
 #include <vector>
 
+#include <cmath>
+#include <limits>
+
 #include "control.h"
+#include "latency_stats.h"
 #include "mdns_discover.h"
+#include "nv12_utils.h"
 #include "protocol.h"
 
 namespace
@@ -371,6 +376,107 @@ namespace
         wellcam::DiscoveredService ignored;
         CHECK(!wellcam::ParseMdnsResponse(query.data(), query.size(), "10.0.0.1", ignored));
     }
+
+    void TestLatencyWindow()
+    {
+        wellcam::LatencyWindow window(16);
+
+        // Empty window protection
+        const auto empty = window.Summary();
+        CHECK(empty.count == 0);
+        CHECK(empty.minMs == 0.0);
+        CHECK(empty.avgMs == 0.0);
+        CHECK(empty.p50Ms == 0.0);
+        CHECK(empty.p95Ms == 0.0);
+        CHECK(empty.maxMs == 0.0);
+
+        // Invalid values ignored
+        window.Record(-1.5);
+        window.Record(std::numeric_limits<double>::quiet_NaN());
+        window.Record(std::numeric_limits<double>::infinity());
+        CHECK(window.Count() == 0);
+
+        // Single sample
+        window.Record(3.25);
+        const auto single = window.Summary();
+        CHECK(single.count == 1);
+        CHECK(std::fabs(single.minMs - 3.25) < 1e-9);
+        CHECK(std::fabs(single.avgMs - 3.25) < 1e-9);
+        CHECK(std::fabs(single.p50Ms - 3.25) < 1e-9);
+        CHECK(std::fabs(single.p95Ms - 3.25) < 1e-9);
+        CHECK(std::fabs(single.maxMs - 3.25) < 1e-9);
+
+        // Reset clears window
+        window.Reset();
+        CHECK(window.Count() == 0);
+        CHECK(window.Summary().count == 0);
+
+        // 100 unsorted samples: 1.0 .. 100.0
+        for (int i = 100; i >= 1; --i)
+        {
+            window.Record(static_cast<double>(i));
+        }
+        const auto stats = window.Summary();
+        CHECK(stats.count == 100);
+        CHECK(std::fabs(stats.minMs - 1.0) < 1e-9);
+        CHECK(std::fabs(stats.avgMs - 50.5) < 1e-9);
+        CHECK(std::fabs(stats.p50Ms - 50.0) < 1e-9);
+        CHECK(std::fabs(stats.p95Ms - 95.0) < 1e-9);
+        CHECK(std::fabs(stats.maxMs - 100.0) < 1e-9);
+    }
+
+    void TestDirectNv12CopyAndRotate()
+    {
+        // Packed 4x4 NV12 copy
+        const uint32_t w = 4;
+        const uint32_t h = 4;
+        std::vector<uint8_t> srcY(w * h);
+        for (size_t i = 0; i < srcY.size(); ++i) srcY[i] = static_cast<uint8_t>(16 + i);
+        std::vector<uint8_t> srcUV(w * (h / 2));
+        for (size_t i = 0; i < srcUV.size(); ++i) srcUV[i] = static_cast<uint8_t>(100 + i);
+
+        std::vector<uint8_t> dst(w * h + w * h / 2, 0);
+        CHECK(wellcam::CopyNv12Planes(srcY.data(), static_cast<int>(w), srcUV.data(), static_cast<int>(w), w, h, dst.data()));
+        CHECK(std::memcmp(dst.data(), srcY.data(), srcY.size()) == 0);
+        CHECK(std::memcmp(dst.data() + w * h, srcUV.data(), srcUV.size()) == 0);
+
+        // Padded stride (e.g., D3D11VA aligned pitch = 8 for width = 4)
+        const int paddedStride = 8;
+        std::vector<uint8_t> paddedY(static_cast<size_t>(paddedStride) * h, 0xFF);
+        std::vector<uint8_t> paddedUV(static_cast<size_t>(paddedStride) * (h / 2), 0xEE);
+        for (uint32_t y = 0; y < h; ++y)
+            std::memcpy(paddedY.data() + static_cast<size_t>(y) * paddedStride, srcY.data() + y * w, w);
+        for (uint32_t y = 0; y < h / 2; ++y)
+            std::memcpy(paddedUV.data() + static_cast<size_t>(y) * paddedStride, srcUV.data() + y * w, w);
+
+        std::vector<uint8_t> dstPadded(w * h + w * h / 2, 0);
+        CHECK(wellcam::CopyNv12Planes(paddedY.data(), paddedStride, paddedUV.data(), paddedStride, w, h, dstPadded.data()));
+        CHECK(dstPadded == dst);
+
+        // Invalid dimensions / strides rejected
+        CHECK(!wellcam::CopyNv12Planes(srcY.data(), 3, srcUV.data(), 4, 3, 4, dst.data()));
+        CHECK(!wellcam::CopyNv12Planes(srcY.data(), 4, srcUV.data(), 4, 4, 3, dst.data()));
+        CHECK(!wellcam::CopyNv12Planes(srcY.data(), 2, srcUV.data(), 4, 4, 4, dst.data()));
+        CHECK(!wellcam::CopyNv12Planes(nullptr, 4, srcUV.data(), 4, 4, 4, dst.data()));
+
+        // Strided RotatePlane 90 degrees on 2x2 plane inside stride=4
+        const uint8_t src2x2[8] = {
+            1, 2, 99, 99,
+            3, 4, 99, 99
+        };
+        uint8_t rot90[4] = {};
+        wellcam::RotatePlane<uint8_t>(src2x2, 4, 2, 2, 90, rot90, 2);
+        // 90 deg CW: [1,2; 3,4] -> [3,1; 4,2]
+        CHECK(rot90[0] == 3 && rot90[1] == 1 && rot90[2] == 4 && rot90[3] == 2);
+
+        uint8_t rot180[4] = {};
+        wellcam::RotatePlane<uint8_t>(src2x2, 4, 2, 2, 180, rot180, 2);
+        CHECK(rot180[0] == 4 && rot180[1] == 3 && rot180[2] == 2 && rot180[3] == 1);
+
+        uint8_t rot270[4] = {};
+        wellcam::RotatePlane<uint8_t>(src2x2, 4, 2, 2, 270, rot270, 2);
+        CHECK(rot270[0] == 2 && rot270[1] == 4 && rot270[2] == 1 && rot270[3] == 3);
+    }
 }
 
 int main()
@@ -379,6 +485,8 @@ int main()
     TestStreamParserSyncAndPackets();
     TestControllerStateAndCommands();
     TestMdnsParser();
+    TestLatencyWindow();
+    TestDirectNv12CopyAndRotate();
     if (g_failures > 0)
     {
         std::fprintf(stderr, "%d check(s) failed.\n", g_failures);

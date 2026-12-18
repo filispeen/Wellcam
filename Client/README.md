@@ -122,6 +122,7 @@ build\Release\wellcam_connect.exe --tcp 192.168.1.50:11203
 - `--fps N` sets the virtual camera frame rate (1..120, default 30). Must match or exceed the phone stream FPS for 60 fps output.
 - `--decoder auto|cpu|gpu` selects decoding. `auto` (default) uses D3D11VA (AMD, NVIDIA and Intel) and falls back to the CPU when the GPU cannot decode the stream. `--gpu INDEX` picks the adapter.
 - `--offset DEGREES` is added to the rotation from the stream header (default 180, calibrated for the phone held vertical). Command `r` adds another 90 at runtime.
+- `--profile` prints 5-second latency breakdowns (`decode`, `render`, `bridge_write`, and `bridge_age` measured up to `VCamSampleSource::RequestSample`).
 - The client reconnects automatically when the stream or cable drops.
 
 Remote control of the phone: type commands in the console and press Enter. On connect the client sends a settings request (this enables the command channel, see `Server\docs\AOA_PROTOCOL.md` section 9). Commands: `help`, `state`, `show`, `camera NAME`, `resolution WxH`, `fps N`, `codec H.264|H.265`, `cbr on|off`, `bitrate auto`, `bitrate MBPS MAX MIN`, `shutter auto|1/120|NS`, `iso auto|N`, `zoom FACTOR`, `torch on|off`, `r`, `q`. Shutter, ISO, zoom and torch apply live; camera, resolution, fps, codec and bitrate restart the phone camera and encoder, and the client reopens the decoder from the new stream header. Start/Stop and the connection method stay on the phone.

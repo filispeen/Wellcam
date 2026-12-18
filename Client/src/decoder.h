@@ -34,6 +34,7 @@ namespace wellcam
         void Close();
         bool IsOpen() const { return context_ != nullptr; }
         bool LastFrameHardware() const { return lastHardware_; }
+        double LastDecodeMs() const { return lastDecodeMs_; }
         void Decode(const uint8_t* data, size_t size, int64_t pts, const FrameHandler& onFrame);
 
     private:
@@ -45,5 +46,6 @@ namespace wellcam
         AVFrame* softwareFrame_ = nullptr;
         AVBufferRef* hardwareDevice_ = nullptr;
         bool lastHardware_ = false;
+        double lastDecodeMs_ = 0.0;
     };
 }

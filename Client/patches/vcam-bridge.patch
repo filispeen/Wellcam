@@ -191,7 +191,7 @@ index 3c384d4..5fce5f0 100644
  	// 
  	// KSPROPSETID_Pin, KSPROPSETID_Topology, PROPSETID_VIDCAP_CAMERACONTROL, PROPSETID_VIDCAP_VIDEOPROCAMP
 diff --git a/VCamSampleSource/MediaStream.cpp b/VCamSampleSource/MediaStream.cpp
-index baf739f..70a7429 100644
+index baf739f..1816117 100644
 --- a/VCamSampleSource/MediaStream.cpp
 +++ b/VCamSampleSource/MediaStream.cpp
 @@ -1,4 +1,6 @@
@@ -420,7 +420,7 @@ index baf739f..70a7429 100644
  	RETURN_HR_IF_NULL(E_POINTER, ppStreamDescriptor);
  	*ppStreamDescriptor = nullptr;
  	winrt::slim_lock_guard lock(_lock);
-@@ -206,16 +308,110 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
+@@ -206,16 +308,128 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
  {
  	//WINTRACE(L"MediaStream::RequestSample pToken:%p", pToken);
  	winrt::slim_lock_guard lock(_lock);
@@ -468,27 +468,29 @@ index baf739f..70a7429 100644
 +	}
 +	uint32_t frameWidth = 0;
 +	uint32_t frameHeight = 0;
++	uint64_t bridgeAgeUs = 0;
 +	FrameBridge::PixelFormat frameFormat = FrameBridge::PixelFormat::NV12;
 +	bool gotFrame = false;
 +	bool directCopy = false;
 +	if (nv12)
 +	{
-+		if (FrameBridge::ReadNV12(destination, maxLength, frameWidth, frameHeight))
++		const auto status = FrameBridge::ReadNV12Status(destination, maxLength, frameWidth, frameHeight, &bridgeAgeUs);
++		if (status == FrameBridge::ReadStatus::Ok)
 +		{
 +			gotFrame = true;
 +			directCopy = true;
 +			frameFormat = FrameBridge::PixelFormat::NV12;
 +		}
-+		else
++		else if (status == FrameBridge::ReadStatus::FormatMismatch)
 +		{
 +			const DWORD bgraBytes = _width * _height * 4;
 +			if (_scratch.size() != bgraBytes) _scratch.resize(bgraBytes);
-+			gotFrame = FrameBridge::ReadFrame(_scratch.data(), bgraBytes, frameWidth, frameHeight, frameFormat);
++			gotFrame = FrameBridge::ReadFrame(_scratch.data(), bgraBytes, frameWidth, frameHeight, frameFormat, &bridgeAgeUs);
 +		}
 +	}
 +	else
 +	{
-+		gotFrame = FrameBridge::ReadFrame(destination, maxLength, frameWidth, frameHeight, frameFormat);
++		gotFrame = FrameBridge::ReadFrame(destination, maxLength, frameWidth, frameHeight, frameFormat, &bridgeAgeUs);
 +		directCopy = gotFrame && frameFormat == FrameBridge::PixelFormat::BGRA;
 +	}
 +	if (!gotFrame || frameWidth != _width || frameHeight != _height)
@@ -525,6 +527,22 @@ index baf739f..70a7429 100644
 +			_lastFrameState = 1;
 +			FrameBridge::Trace("camera delivering bridge frames, width", frameWidth);
 +		}
++		if (FrameBridge::TraceEnabled() && bridgeAgeUs > 0)
++		{
++			++_traceAgeCount;
++			_traceAgeSumUs += bridgeAgeUs;
++			if (bridgeAgeUs > _traceAgeMaxUs) _traceAgeMaxUs = bridgeAgeUs;
++			if (_traceAgeCount >= 150)
++			{
++				const DWORD avgUs = static_cast<DWORD>(_traceAgeSumUs / _traceAgeCount);
++				const DWORD maxUs = static_cast<DWORD>(_traceAgeMaxUs > 0xFFFFFFFFULL ? 0xFFFFFFFFULL : _traceAgeMaxUs);
++				FrameBridge::Trace("RequestSample bridge_age avg us", avgUs);
++				FrameBridge::Trace("RequestSample bridge_age max us", maxUs);
++				_traceAgeCount = 0;
++				_traceAgeSumUs = 0;
++				_traceAgeMaxUs = 0;
++			}
++		}
 +	}
 +	RETURN_IF_FAILED(frameBuffer->SetCurrentLength(frameBytes));
 +	RETURN_IF_FAILED(frameBuffer->Unlock());
@@ -536,7 +554,7 @@ index baf739f..70a7429 100644
  
  	if (pToken)
  	{
-@@ -229,6 +425,7 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
+@@ -229,6 +443,7 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
  STDMETHODIMP MediaStream::SetStreamState(MF_STREAM_STATE value)
  {
  	WINTRACE(L"MediaStream::SetStreamState current:%u value:%u", _state, value);
@@ -544,7 +562,7 @@ index baf739f..70a7429 100644
  	if (_state = value)
  		return S_OK;
  	switch (value)
-@@ -267,6 +464,7 @@ STDMETHODIMP MediaStream::GetStreamState(MF_STREAM_STATE* value)
+@@ -267,6 +482,7 @@ STDMETHODIMP MediaStream::GetStreamState(MF_STREAM_STATE* value)
  STDMETHODIMP_(NTSTATUS) MediaStream::KsProperty(PKSPROPERTY property, ULONG length, LPVOID data, ULONG dataLength, ULONG* bytesReturned)
  {
  	WINTRACE(L"MediaStream::KsProperty len:%u data:%p dataLength:%u", length, data, dataLength);
@@ -553,10 +571,10 @@ index baf739f..70a7429 100644
  	RETURN_HR_IF_NULL(E_POINTER, bytesReturned);
  	winrt::slim_lock_guard lock(_lock);
 diff --git a/VCamSampleSource/MediaStream.h b/VCamSampleSource/MediaStream.h
-index 7c2c640..c89de3d 100644
+index 7c2c640..f36201a 100644
 --- a/VCamSampleSource/MediaStream.h
 +++ b/VCamSampleSource/MediaStream.h
-@@ -57,4 +57,11 @@ private:
+@@ -57,4 +57,14 @@ private:
  	wil::com_ptr_nothrow<IMFMediaSource> _source;
  	wil::com_ptr_nothrow<IMFVideoSampleAllocatorEx> _allocator;
  	int _index;
@@ -567,5 +585,8 @@ index 7c2c640..c89de3d 100644
 +	std::vector<uint8_t> _scratch;
 +	bool _loggedRequest = false;
 +	bool _loggedEntry = false;
++	uint32_t _traceAgeCount = 0;
++	uint64_t _traceAgeSumUs = 0;
++	uint64_t _traceAgeMaxUs = 0;
  };
 \ No newline at end of file

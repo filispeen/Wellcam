@@ -35,8 +35,9 @@
 - [x] **Оптимізація пайплайну BGRA → NV12**:
   - Передавати NV12 напряму через `FrameBridge` (`Client/src/renderer.cpp` + `VCamSampleSource`) замість подвійної конвертації `YUV → BGRA → скалярний NV12` на кожен `RequestSample`.
   - Зберегти сумісність із RGB32 media type (зворотна конвертація лише коли клієнтська програма явно обирає RGB32).
-- [ ] **Зниження зайвих копіювань / затримки**:
-  - Профілювати латентність від декодера до `RequestSample` на 1080p60 та 4K30.
+- [x] **Зниження зайвих копіювань / затримки**:
+  - Додано opt-in профілювання `--profile` (`decode`, `render`, `bridge_write`, `bridge_age` за 5-секундне вікно) і таймстемпи публікації `VCM4` у `FrameBridge` (та періодичний `bridge_age` у `WellcamBridge.trace`).
+  - Усунуто зайві копіювання: прямий запис NV12 у shared memory (`WriteNV12InPlace`), обхід `sws_scale` і проміжних буферів для сумісних NV12-кадрів, кешування `sws_setColorspaceDetails` і усунення зайвої алокації `_scratch` у `VCamSampleSource`.
 
 ---
 

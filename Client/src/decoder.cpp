@@ -1,5 +1,6 @@
 #include "decoder.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -89,11 +90,15 @@ namespace wellcam
         if (context_) avcodec_free_context(&context_);
         if (hardwareDevice_) av_buffer_unref(&hardwareDevice_);
         lastHardware_ = false;
+        lastDecodeMs_ = 0.0;
     }
 
     void Decoder::Decode(const uint8_t* data, size_t size, int64_t pts, const FrameHandler& onFrame)
     {
         if (!context_ || size == 0) return;
+
+        using Clock = std::chrono::steady_clock;
+        auto frameStart = Clock::now();
 
         if (av_new_packet(packet_, static_cast<int>(size)) < 0) return;
         std::memcpy(packet_->data, data, size);
@@ -106,6 +111,8 @@ namespace wellcam
 
         while (avcodec_receive_frame(context_, frame_) == 0)
         {
+            const AVFrame* ready = frame_;
+            bool delivered = true;
             if (frame_->format == AV_PIX_FMT_D3D11)
             {
                 av_frame_unref(softwareFrame_);
@@ -113,15 +120,25 @@ namespace wellcam
                 {
                     av_frame_copy_props(softwareFrame_, frame_);
                     lastHardware_ = true;
-                    onFrame(*softwareFrame_);
+                    ready = softwareFrame_;
+                }
+                else
+                {
+                    delivered = false;
                 }
             }
             else
             {
                 lastHardware_ = false;
-                onFrame(*frame_);
+            }
+
+            if (delivered)
+            {
+                lastDecodeMs_ = std::chrono::duration<double, std::milli>(Clock::now() - frameStart).count();
+                onFrame(*ready);
             }
             av_frame_unref(frame_);
+            frameStart = Clock::now();
         }
     }
 }
