@@ -1,7 +1,11 @@
 # PLAN.md — Wellcam Roadmap
 
-Актуальний план розвитку **Wellcam** (Android Server + Windows 11 Client `Wellcam Connect`).  
+Актуальний план розвитку **Wellcam** (Android Server + Windows 11 Client `Wellcam Connect`).
 Робота ведеться поетапно, з перевіркою кожного етапу локально (збірка + тести + живий тест на пристрої) перед переходом до наступного.
+
+**Архітектурне рішення по стеках:**
+- **Android Server (`Server/`)** — залишається на **Kotlin + Jetpack Compose** (`Camera2`, апаратний `MediaCodec` через `Surface`, `UsbManager`/AOA, `NsdManager`). Переписувати сервер на Rust не планується.
+- **Windows Client (`Client/`)** — поточний C++17 CLI (`wellcam_connect.exe`) використовується як робочий CLI та референсна реалізація пайплайну; десктопний GUI (Етап 4) планується реалізувати на **Rust + `gpui-kit`** як єдиний бінарник (GUI за замовчуванням + `--cli` режим).
 
 ---
 
@@ -26,11 +30,11 @@
 **Ціль:** зняти штучне обмеження 30 fps і прибрати подвійну CPU-конвертацію кольору між `wellcam_connect.exe` та `VCamSampleSource.dll`.
 
 - [x] **Динамічний / 60 fps у `FrameBridge` та `VCamSampleSource`**:
-  - Додати `fps` у `FrameBridge::Header` (з оновленням `Magic` або версійності, щоб уникнути несумісності старих DLL).
+  - Додати `fps` у `FrameBridge::Header` (`VCM3`, `Magic = 0x334D4356`).
   - Передавати актуальний FPS у `MF_MT_FRAME_RATE` та `SetSampleDuration(...)` замість захардкоджених `30` і `333333`.
 - [x] **Оптимізація пайплайну BGRA → NV12**:
-  - Передавати NV12 напряму через `FrameBridge` (з `Renderer` / `sws_scale` або GPU-пайплайну) замість подвійної конвертації `YUV → BGRA → скалярний NV12` на кожен `RequestSample`.
-  - Зберегти сумісність із RGB32 media type (за потреби зворотна конвертація лише коли клієнтська програма явно обирає RGB32).
+  - Передавати NV12 напряму через `FrameBridge` (`Client/src/renderer.cpp` + `VCamSampleSource`) замість подвійної конвертації `YUV → BGRA → скалярний NV12` на кожен `RequestSample`.
+  - Зберегти сумісність із RGB32 media type (зворотна конвертація лише коли клієнтська програма явно обирає RGB32).
 - [ ] **Зниження зайвих копіювань / затримки**:
   - Профілювати латентність від декодера до `RequestSample` на 1080p60 та 4K30.
 
@@ -48,26 +52,29 @@
 - [x] **Автовиявлення по Wi-Fi (mDNS / NSD)**:
   - Публікація сервісу `_wellcam._tcp` з Android (`NsdAdvertiser` / `NsdManager`) під час роботи в режимі Wi-Fi.
   - Автоматичний пошук телефона на ПК (`--wifi` / `--tcp auto`, `Client/src/mdns_discover.cpp`) без ручного введення `--tcp <ip>:11203`.
+- [x] **Авто-скидання `upstream/` у `Client/install.ps1`** перед повторним застосуванням оновленого `vcam-bridge.patch`.
 - [ ] **Додаткові параметри камери (опційно на майбутнє)**:
   - Блокування автофокусу / ручний фокус, баланс білого, OIS/EIS стабілізація.
 
 ---
 
-## Етап 4 — Десктопний UI для Wellcam Connect
+## Етап 4 — Десктопний клієнт Wellcam Connect на Rust + `gpui-kit`
 
-**Ціль:** перетворити `wellcam_connect` із консольної утиліти на зручний Windows 11 застосунок.
+**Ціль:** переписати ПК-клієнт у зручний Windows 11 застосунок на **Rust + `gpui-kit`** (єдиний бінарник: GUI за замовчуванням, CLI-режим за прапорцем `--cli`), зберігши повну сумісність із Protocol v2, AOA, `WCMD`, mDNS (`_wellcam._tcp`) та `FrameBridge` (`VCM3` NV12).
 
-- [ ] Вибір стеку GUI (наприклад, Win32 + ImGui/D3D11 або WebView2/Tauri/native) та базовий макет:
-  - Статус підключення (AOA / Wi-Fi), live-статистика (FPS, бітрейт, декодер GPU/CPU).
+- [ ] **Ядро клієнта на Rust** (транспорти TCP/mDNS і USB AOA, парсер Protocol v2, `WCMD`-контролер, FFmpeg H.264/H.265 декодер із D3D11VA/CPU fallback, запис NV12 у `Global\CppVirtualCamera.Frame` (`VCM3`) і запуск `MFCreateVirtualCamera`).
+- [ ] **Єдиний бінарник (`GUI` + `--cli`)**:
+  - GUI за замовчуванням на `gpui-kit`: статус підключення (AOA / Wi-Fi mDNS / ручний IP), live-статистика (FPS, бітрейт, декодер GPU/CPU, пропущені байти).
   - Локальне вікно прев'ю (опційно вимикається для економії ресурсів).
-  - Панель керування всіма параметрами `WCMD` (камера, роздільна здатність, FPS, кодек, бітрейт, витримка, ISO, zoom, torch, поворот).
-  - Системний трей та збереження налаштувань ПК-клієнта.
+  - Панель керування всіма параметрами `WCMD` (камера, роздільна здатність, FPS, кодек, бітрейт/CBR/VBR, витримка, ISO, zoom, torch, поворот).
+  - Системний трей (згортання в трей, швидкий статус/вихід) та збереження налаштувань ПК-клієнта.
+  - Повноцінний `--cli` режим для консольного запуску й скриптування.
 - [ ] Дослідити запуск без ручного elevated-терміналу (Windows Service / broker для `Global\` shared memory або альтернативний механізм доступу для `FrameServer`).
 
 ---
 
 ## Етап 5 — Беклог
 
+- [ ] **Рефакторинг Android Server UI**: розбити `Server/app/src/main/java/com/filispeen/Wellcam/CameraServerLandscape.kt` (~1200 рядків) на окремі модулі UI (`GeneralTab`, `CameraTab`, `PreviewPane`, спільні контролі).
 - [ ] Передача звуку з мікрофона телефона (окремий аудіопотік у протоколі + віртуальний аудіопристрій або WASAPI bridge).
 - [ ] Спрощення встановлення WinUSB / AOA-драйвера на Windows.
-- [ ] Рефакторинг `Server/app/src/main/java/com/filispeen/Wellcam/CameraServerLandscape.kt` (~1200 рядків) на окремі модулі UI.
