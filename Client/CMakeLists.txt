@@ -47,3 +47,17 @@ target_compile_definitions(wellcam_connect PRIVATE
 if(MSVC)
     target_compile_options(wellcam_connect PRIVATE /W3 /utf-8)
 endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(wellcam_tests
+        tests/protocol_control_test.cpp
+        src/protocol.cpp
+        src/control.cpp)
+    target_include_directories(wellcam_tests PRIVATE src)
+    target_link_libraries(wellcam_tests PRIVATE nlohmann_json::nlohmann_json)
+    if(MSVC)
+        target_compile_options(wellcam_tests PRIVATE /W3 /utf-8)
+    endif()
+    add_test(NAME wellcam_tests COMMAND wellcam_tests)
+endif()
