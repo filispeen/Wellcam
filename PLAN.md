@@ -1,0 +1,71 @@
+# PLAN.md — Wellcam Roadmap
+
+Актуальний план розвитку **Wellcam** (Android Server + Windows 11 Client `Wellcam Connect`).  
+Робота ведеться поетапно, з перевіркою кожного етапу локально (збірка + тести + живий тест на пристрої) перед переходом до наступного.
+
+---
+
+## Етап 1 — Швидкі фікси та стабілізація бази
+
+**Ціль:** прибрати дрібний техборг, зафіксувати документацію проєкту та закрити базовим тестовим покриттям чисту логіку протоколу й контролера.
+
+- [x] `AGENTS.md` — інструкція архітектури, інваріантів Protocol v2 / AOA / `WCMD` і правил розробки.
+- [x] `PLAN.md` — узгоджений поетапний план робіт.
+- [x] Кореневий `README.md` — загальний огляд проєкту, вимоги, швидкий старт (Server + Client) і посилання на специфікації.
+- [x] `Client/bridge/FrameBridge.h` + `Client/patches/vcam-bridge.patch` — вимкнути безумовне логування `TraceEnabled() = true` у `VCamSampleSource`; зробити трасування opt-in через файл-маркер `C:\ProgramData\WellcamBridge.trace` (працює в Session 0 / `FrameServer`).
+- [x] `Client/src/control.cpp` — виводити список доступних `resolutions` у команді `show` (узгоджено з повідомленням `Unknown resolution. Type show for the list on the phone.`).
+- [x] `Client/install.ps1` — виправити застарілу підказку (`VCamSample.exe` → `wellcam_connect.exe`).
+- [x] Unit-тести:
+  - `Client/tests/protocol_control_test.cpp` (CTest target `wellcam_tests`) — `StreamParser`, `BuildCommand`, `Controller`.
+  - `Server/app/src/test/java/com/filispeen/Wellcam/ProtocolAndCommandParserTest.kt` — `Protocol`, `CommandParser`, `EncoderSupport`.
+
+---
+
+## Етап 2 — Продуктивність і якість віртуальної камери
+
+**Ціль:** зняти штучне обмеження 30 fps і прибрати подвійну CPU-конвертацію кольору між `wellcam_connect.exe` та `VCamSampleSource.dll`.
+
+- [ ] **Динамічний / 60 fps у `FrameBridge` та `VCamSampleSource`**:
+  - Додати `fps` у `FrameBridge::Header` (з оновленням `Magic` або версійності, щоб уникнути несумісності старих DLL).
+  - Передавати актуальний FPS у `MF_MT_FRAME_RATE` та `SetSampleDuration(...)` замість захардкоджених `30` і `333333`.
+- [ ] **Оптимізація пайплайну BGRA → NV12**:
+  - Передавати NV12 напряму через `FrameBridge` (з `Renderer` / `sws_scale` або GPU-пайплайну) замість подвійної конвертації `YUV → BGRA → скалярний NV12` на кожен `RequestSample`.
+  - Зберегти сумісність із RGB32 media type (за потреби зворотна конвертація лише коли клієнтська програма явно обирає RGB32).
+- [ ] **Зниження зайвих копіювань / затримки**:
+  - Профілювати латентність від декодера до `RequestSample` на 1080p60 та 4K30.
+
+---
+
+## Етап 3 — Розширення керування та зручності підключення
+
+**Ціль:** вирівняти можливості телефона й ПК-клієнта та спростити Wi-Fi підключення.
+
+- [ ] **Zoom через протокол і збереження налаштувань**:
+  - Зберігати `zoom` у `SharedPreferences` (або скидати лише при зміні камери).
+  - Додати `zoom` і `maxZoom` у `stateJson()` (`ServerViewModel.kt`) та команду `zoom` у `WCMD` (`ServerViewModel.kt`, `Client/src/control.cpp`, `Server/docs/AOA_PROTOCOL.md`).
+- [ ] **Додаткові параметри камери (за потребою)**:
+  - Ліхтарик (`torch`), блокування автофокусу / ручний фокус, баланс білого, OIS/EIS стабілізація.
+- [ ] **Автовиявлення по Wi-Fi (mDNS / NSD)**:
+  - Публікація сервісу `_wellcam._tcp` з Android (`NsdManager`) під час роботи в режимі Wi-Fi.
+  - Автоматичний пошук телефона на ПК без ручного введення `--tcp <ip>:11203`.
+
+---
+
+## Етап 4 — Десктопний UI для Wellcam Connect
+
+**Ціль:** перетворити `wellcam_connect` із консольної утиліти на зручний Windows 11 застосунок.
+
+- [ ] Вибір стеку GUI (наприклад, Win32 + ImGui/D3D11 або WebView2/Tauri/native) та базовий макет:
+  - Статус підключення (AOA / Wi-Fi), live-статистика (FPS, бітрейт, декодер GPU/CPU).
+  - Локальне вікно прев'ю (опційно вимикається для економії ресурсів).
+  - Панель керування всіма параметрами `WCMD` (камера, роздільна здатність, FPS, кодек, бітрейт, витримка, ISO, zoom, поворот).
+  - Системний трей та збереження налаштувань ПК-клієнта.
+- [ ] Дослідити запуск без ручного elevated-терміналу (Windows Service / broker для `Global\` shared memory або альтернативний механізм доступу для `FrameServer`).
+
+---
+
+## Етап 5 — Беклог
+
+- [ ] Передача звуку з мікрофона телефона (окремий аудіопотік у протоколі + віртуальний аудіопристрій або WASAPI bridge).
+- [ ] Спрощення встановлення WinUSB / AOA-драйвера на Windows.
+- [ ] Рефакторинг `Server/app/src/main/java/com/filispeen/Wellcam/CameraServerLandscape.kt` (~1200 рядків) на окремі модулі UI.
